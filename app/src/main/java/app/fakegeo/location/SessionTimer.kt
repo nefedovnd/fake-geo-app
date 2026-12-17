@@ -1,11 +1,13 @@
 package app.fakegeo.location
 
 import android.os.SystemClock
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,7 +29,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -41,7 +45,7 @@ import java.util.Locale
 private val PresetMinutes = listOf(5, 15, 30, 60)
 
 @Composable
-internal fun TimerRow(minutes: Int, session: MockSession, edit: () -> Unit) {
+internal fun SimulationBar(minutes: Int, session: MockSession, motion: MotionSettings, editTimer: () -> Unit, editMotion: () -> Unit) {
     val deadline = session.endsAt
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val remaining by produceState(secondsLeft(deadline), deadline, lifecycle) {
@@ -55,18 +59,31 @@ internal fun TimerRow(minutes: Int, session: MockSession, edit: () -> Unit) {
         }
     }
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(if (deadline == null) R.string.timer_title else R.string.timer_remaining),
-                Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            if (session.status.locksPoint) {
-                Text(if (deadline == null) durationLabel(minutes) else formatCountdown(remaining),
-                    Modifier.padding(12.dp), style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else {
-                TextButton(onClick = edit) { Text(durationLabel(minutes)) }
-            }
+        val motionLabel = when (motion.mode) {
+            MotionMode.FIXED -> stringResource(R.string.motion_fixed)
+            MotionMode.RADIUS -> stringResource(R.string.motion_radius_summary, motion.radius, motionNumber(motion.speed))
+            MotionMode.ROUTE -> stringResource(R.string.motion_route_summary, motionNumber(motion.speed))
         }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            val editable = !session.status.locksPoint
+            SimulationOption(
+                if (deadline == null) R.string.timer_title else R.string.timer_remaining,
+                if (deadline == null) durationLabel(minutes) else formatCountdown(remaining),
+                editable, editTimer, Modifier.weight(1f),
+            )
+            SimulationOption(R.string.motion_title, motionLabel, editable, editMotion, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun SimulationOption(label: Int, value: String, editable: Boolean, edit: () -> Unit, modifier: Modifier) {
+    val action = if (editable) Modifier.clickable(role = Role.Button, onClick = edit) else Modifier
+    Column(modifier.clip(RoundedCornerShape(16.dp)).then(action).heightIn(min = 60.dp).padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+        Text(stringResource(label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+            color = if (editable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
     }
 }
 

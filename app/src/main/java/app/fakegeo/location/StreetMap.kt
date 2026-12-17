@@ -56,12 +56,17 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.FillLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
+import org.maplibre.geojson.Polygon
 import kotlin.math.abs
 
 private const val MercatorLatitude = 85.05112878
@@ -75,6 +80,10 @@ private const val MarkerHalo = "fake-geo-marker-halo"
 private const val MarkerCenter = "fake-geo-marker-center"
 private const val DeviceMarker = "fake-geo-device-marker"
 private const val HouseNumbers = "fake-geo-house-numbers"
+private const val MotionSource = "fake-geo-motion"
+private const val RadiusFill = "fake-geo-radius-fill"
+private const val MotionLine = "fake-geo-motion-line"
+private const val RouteWaypoints = "fake-geo-waypoints"
 
 @Composable
 internal fun MapPanel(
@@ -83,6 +92,7 @@ internal fun MapPanel(
     active: Boolean,
     pointEditable: Boolean,
     focus: MapFocus?,
+    preview: MotionPreview,
     dark: Boolean,
     palette: ThemePalette,
     preferStreetMap: Boolean,
@@ -105,7 +115,7 @@ internal fun MapPanel(
     Box(modifier) {
         if (showStreets) {
             StreetMap(
-                point, devicePoint, active, pointEditable, focus, dark, camera,
+                point, devicePoint, active, pointEditable, focus, preview, dark, camera,
                 onCamera = { camera = it },
                 onPoint = onPoint,
                 onOffline = { changeMap(false) },
@@ -114,7 +124,7 @@ internal fun MapPanel(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            WorldMap(point, devicePoint, active, pointEditable, focus, dark, palette, onPoint = {
+            WorldMap(point, devicePoint, active, pointEditable, focus, preview, dark, palette, onPoint = {
                 camera = null
                 onPoint(it)
             }, locate = locate, locating = locating, modifier = Modifier.fillMaxSize())
@@ -164,6 +174,7 @@ private fun StreetMap(
     active: Boolean,
     pointEditable: Boolean,
     focus: MapFocus?,
+    preview: MotionPreview,
     dark: Boolean,
     savedCamera: CameraPosition?,
     onCamera: (CameraPosition) -> Unit,
@@ -248,6 +259,7 @@ private fun StreetMap(
         rendered = false
         map?.setStyle(Style.Builder().fromUri(styleUrl)) { ready ->
             ready.addAddressLabels()
+            ready.addMotionLayers()
             ready.addSource(GeoJsonSource(MarkerSource, markerFeatures(latestPoint, latestDevicePoint)))
             val target = Expression.eq(Expression.get("kind"), Expression.literal("target"))
             ready.addLayer(CircleLayer(MarkerHalo, MarkerSource).withFilter(target).withProperties(
@@ -264,6 +276,15 @@ private fun StreetMap(
                 ))
             style = ready
         }
+    }
+    LaunchedEffect(style, preview, accent, markerOutline) {
+        val ready = style ?: return@LaunchedEffect
+        ready.getSourceAs<GeoJsonSource>(MotionSource)?.setGeoJson(preview.features())
+        ready.getLayerAs<FillLayer>(RadiusFill)?.setProperties(PropertyFactory.fillColor(accent.toArgb()))
+        ready.getLayerAs<LineLayer>(MotionLine)?.setProperties(PropertyFactory.lineColor(accent.toArgb()))
+        ready.getLayerAs<CircleLayer>(RouteWaypoints)?.setProperties(
+            PropertyFactory.circleColor(accent.toArgb()), PropertyFactory.circleStrokeColor(markerOutline.toArgb()),
+        )
     }
     LaunchedEffect(styleUrl, rendered) {
         if (!rendered) {
@@ -367,6 +388,42 @@ private fun markerFeatures(point: GeoPoint?, devicePoint: GeoPoint?): FeatureCol
         ?.let { Feature.fromGeometry(Point.fromLngLat(it.longitude, it.latitude)).apply { addStringProperty("kind", kind) } }
     val distinctDevicePoint = devicePoint?.takeUnless { it == point }
     return FeatureCollection.fromFeatures(listOfNotNull(marker(point, "target"), marker(distinctDevicePoint, "device")))
+}
+
+private fun Style.addMotionLayers() {
+    addSource(GeoJsonSource(MotionSource, FeatureCollection.fromFeatures(emptyList<Feature>())))
+    addLayer(FillLayer(RadiusFill, MotionSource)
+        .withFilter(Expression.eq(Expression.geometryType(), Expression.literal("Polygon")))
+        .withProperties(PropertyFactory.fillOpacity(.22f)))
+    addLayer(LineLayer(MotionLine, MotionSource).withProperties(
+        PropertyFactory.lineWidth(3.5f), PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+    ))
+    addLayer(CircleLayer(RouteWaypoints, MotionSource)
+        .withFilter(Expression.eq(Expression.geometryType(), Expression.literal("Point")))
+        .withProperties(PropertyFactory.circleRadius(4.5f), PropertyFactory.circleStrokeWidth(1.5f)))
+}
+
+private fun MotionPreview.features(): FeatureCollection {
+    val features = buildList {
+        if (boundary.isNotEmpty()) {
+            val ring = boundary.unwrappedPath()
+            add(Feature.fromGeometry(Polygon.fromLngLats(listOf(ring + ring.first()))))
+        }
+        if (route.size >= 2) add(Feature.fromGeometry(LineString.fromLngLats(route.unwrappedPath())))
+        waypoints.filter { abs(it.latitude) <= MercatorLatitude }.forEach { point ->
+            add(Feature.fromGeometry(Point.fromLngLat(point.longitude, point.latitude)))
+        }
+    }
+    return FeatureCollection.fromFeatures(features)
+}
+
+private fun List<GeoPoint>.unwrappedPath(): List<Point> {
+    var previous = first().longitude
+    return map { point ->
+        previous += wrapLongitude(point.longitude - previous)
+        Point.fromLngLat(previous, point.latitude.coerceIn(-MercatorLatitude, MercatorLatitude))
+    }
 }
 
 private fun Style.addAddressLabels() {

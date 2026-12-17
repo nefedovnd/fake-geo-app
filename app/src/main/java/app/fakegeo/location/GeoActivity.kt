@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -70,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -102,6 +102,8 @@ class GeoActivity : ComponentActivity() {
     private var locateOnResume = false
     private var locationJob: Job? = null
     private var minutes by mutableIntStateOf(0)
+    private var motion by mutableStateOf(MotionSettings())
+    private var route by mutableStateOf<List<GeoPoint>>(emptyList())
     private var appearance by mutableStateOf(Appearance())
     private var preferStreetMap by mutableStateOf(true)
     private val installSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -121,12 +123,18 @@ class GeoActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val session = MockLocationService.session.value
-        point = session.point ?: savedInstanceState?.readPoint("point")
+        point = savedInstanceState?.readPoint("point") ?: session.plan?.takeUnless { it is MotionPlan.Route }?.start
+        route = savedInstanceState?.readRoute() ?: (session.plan as? MotionPlan.Route)?.points.orEmpty()
         actualPoint = session.devicePoint ?: savedInstanceState?.readPoint("device")
         mapFocus = savedInstanceState?.readPoint("focus")?.let { MapFocus(it, savedInstanceState.getInt("map_focus")) }
         dismissedUpdate = preferences.getString("dismissed_update", null)
         locateOnResume = savedInstanceState?.getBoolean("locate_on_resume") ?: true
         minutes = preferences.getInt("mock_minutes", 0).coerceIn(0, MaxMockMinutes)
+        motion = MotionSettings(
+            mode = MotionMode.entries.firstOrNull { it.name == preferences.getString("motion_mode", null) } ?: MotionMode.FIXED,
+            radius = preferences.getInt("motion_radius", 100).coerceIn(RadiusMeters),
+            speed = preferences.getString("motion_speed", null)?.toDoubleOrNull()?.takeIf { it in SpeedKmh } ?: 5.0,
+        )
         appearance = preferences.readAppearance()
         updateLauncherIcon(appearance)
         preferStreetMap = preferences.getBoolean("street_map", true)
@@ -136,7 +144,7 @@ class GeoActivity : ComponentActivity() {
             val update by updates.state.collectAsStateWithLifecycle()
             var askInstallPermission by rememberSaveable { mutableStateOf(false) }
             val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-                point?.let { MockLocationService.start(this, it, minutes, actualPoint) }
+                startSimulation()
             }
             val dark = appearance.mode.usesDarkColors(isSystemInDarkTheme())
             SideEffect {
@@ -147,7 +155,10 @@ class GeoActivity : ComponentActivity() {
             }
             GeoTheme(appearance.palette, dark) {
                 GeoScreen(
-                    point = session.point ?: point, session = session, allowed = allowed,
+                    point = session.point ?: if (motion.mode == MotionMode.ROUTE) route.firstOrNull() else point,
+                    session = session, allowed = allowed,
+                    motion = motion, route = route, changeMotion = ::selectMotion,
+                    undoRoute = { route = route.dropLast(1) }, clearRoute = { route = emptyList() },
                     devicePoint = session.devicePoint ?: actualPoint,
                     focus = mapFocus, deviceLocation = deviceLocation,
                     locate = { locateDevice(manual = true) },
@@ -171,7 +182,7 @@ class GeoActivity : ComponentActivity() {
                             preferences.edit { putBoolean("notification_prompted", true) }
                             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else {
-                            point?.let { MockLocationService.start(this, it, minutes, actualPoint) }
+                            startSimulation()
                         }
                     },
                     stop = {
@@ -228,6 +239,10 @@ class GeoActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.writePoint("point", point)
         outState.writePoint("device", actualPoint)
+        outState.putDoubleArray("route", DoubleArray(route.size * 2) { index ->
+            val waypoint = route[index / 2]
+            if (index % 2 == 0) waypoint.latitude else waypoint.longitude
+        })
         mapFocus?.let {
             outState.writePoint("focus", it.point)
             outState.putInt("map_focus", it.revision)
@@ -297,8 +312,35 @@ class GeoActivity : ComponentActivity() {
 
     private fun selectPoint(newPoint: GeoPoint, recenter: Boolean) {
         stopLocating()
-        point = newPoint
+        if (motion.mode == MotionMode.ROUTE) {
+            if (recenter) {
+                route = listOf(newPoint) + route.drop(1)
+            } else if (route.size < MaxWaypoints && (route.lastOrNull()?.distanceTo(newPoint) ?: 1.0) > .25) {
+                route = route + newPoint
+            }
+        } else {
+            point = newPoint
+        }
         if (recenter) focusOn(newPoint)
+    }
+
+    private fun selectMotion(settings: MotionSettings) {
+        val modeChanged = motion.mode != settings.mode
+        motion = settings
+        preferences.edit {
+            putString("motion_mode", settings.mode.name)
+            putInt("motion_radius", settings.radius)
+            putString("motion_speed", settings.speed.toString())
+        }
+        if (modeChanged) {
+            val origin = if (motion.mode == MotionMode.ROUTE) route.firstOrNull() else point
+            origin?.let(::focusOn)
+        }
+    }
+
+    private fun startSimulation() {
+        val plan = motion.plan(point, route) ?: return
+        MockLocationService.start(this, plan, minutes, actualPoint)
     }
 
     private fun focusOn(target: GeoPoint) {
@@ -374,6 +416,30 @@ class GeoActivity : ComponentActivity() {
     }
 }
 
+@Composable
+private fun MapAndPanels(modifier: Modifier, map: @Composable () -> Unit, panels: @Composable () -> Unit) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val viewport = maxHeight
+        val minimumMap = minOf(270.dp, viewport * .65f)
+        Layout(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            content = {
+                Box(Modifier.fillMaxWidth()) { map() }
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) { panels() }
+            },
+        ) { (mapContent, panelContent), constraints ->
+            val gap = 10.dp.roundToPx()
+            val bottom = panelContent.measure(constraints.copy(minHeight = 0))
+            val height = maxOf(minimumMap.roundToPx(), viewport.roundToPx() - bottom.height - gap)
+            val top = mapContent.measure(constraints.copy(minHeight = height, maxHeight = height))
+            layout(constraints.maxWidth, top.height + gap + bottom.height) {
+                top.placeRelative(0, 0)
+                bottom.placeRelative(0, top.height + gap)
+            }
+        }
+    }
+}
+
 private fun Bundle.readPoint(prefix: String) =
     GeoPoint.checked(getDouble("${prefix}_latitude", Double.NaN), getDouble("${prefix}_longitude", Double.NaN))
 
@@ -381,6 +447,13 @@ private fun Bundle.writePoint(prefix: String, point: GeoPoint?) {
     if (point == null) return
     putDouble("${prefix}_latitude", point.latitude)
     putDouble("${prefix}_longitude", point.longitude)
+}
+
+private fun Bundle.readRoute(): List<GeoPoint>? {
+    val values = getDoubleArray("route") ?: return null
+    return (0 until minOf(values.size / 2, MaxWaypoints)).mapNotNull { index ->
+        GeoPoint.checked(values[index * 2], values[index * 2 + 1])
+    }
 }
 
 @Composable
@@ -394,6 +467,11 @@ private fun GeoScreen(
     locate: () -> Unit,
     minutes: Int,
     changeMinutes: (Int) -> Unit,
+    motion: MotionSettings,
+    route: List<GeoPoint>,
+    changeMotion: (MotionSettings) -> Unit,
+    undoRoute: () -> Unit,
+    clearRoute: () -> Unit,
     appearance: Appearance,
     dark: Boolean,
     changeAppearance: (Appearance) -> Unit,
@@ -415,6 +493,7 @@ private fun GeoScreen(
 ) {
     var editingCoordinate by rememberSaveable { mutableStateOf<CoordinateAxis?>(null) }
     var showTimer by rememberSaveable { mutableStateOf(false) }
+    var showMotion by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showTheme by rememberSaveable { mutableStateOf(false) }
     var showSetup by rememberSaveable { mutableStateOf(false) }
@@ -424,6 +503,10 @@ private fun GeoScreen(
     val transient = status == MockStatus.STARTING || status == MockStatus.STOPPING
     val needsSetup = !allowed && !status.locksPoint
     val locationOff = status == MockStatus.LOCATION_DISABLED
+    val routeMode = motion.mode == MotionMode.ROUTE
+    val canStart = if (routeMode) remember(route) { route.size >= 2 && routeMeters(route) > .25 } else point != null
+    val anchor = session.plan?.start ?: point
+    val preview = remember(motion, anchor, route) { motion.preview(anchor, route) }
     val primaryLabel = when {
         status == MockStatus.STARTING -> R.string.starting
         status == MockStatus.STOPPING -> R.string.stopping
@@ -438,38 +521,42 @@ private fun GeoScreen(
     }
 
     Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { insets ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
-            val mapHeight = (maxHeight * .49f).coerceIn(180.dp, 400.dp)
+        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 600.dp).fillMaxSize()) {
                 Header { showSettings = true }
                 updateNotice?.let { newVersion ->
                     UpdateNotice(newVersion, open = { showUpdates = true }, dismiss = { dismissUpdate(newVersion) },
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
                 }
-                Column(
-                    Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    MapPanel(point, devicePoint, active, !status.locksPoint, focus, dark, appearance.palette,
+                MapAndPanels(Modifier.weight(1f), map = {
+                    MapPanel(point, devicePoint, active, !status.locksPoint, focus, preview, dark, appearance.palette,
                         preferStreetMap, changeMap, onPoint = { select(it, false) }, locate = locate,
-                        locating = deviceLocation == DeviceLocationState.SEARCHING,
-                        modifier = Modifier.fillMaxWidth().height(mapHeight))
+                        locating = deviceLocation == DeviceLocationState.SEARCHING, modifier = Modifier.fillMaxSize())
+                }) {
                     val locationMessage = when {
                         !status.locksPoint && deviceLocation in listOf(DeviceLocationState.BEFORE_MOCK, DeviceLocationState.MOCK_ACTIVE) -> null
                         deviceLocation.message != null -> deviceLocation.message
-                        point == null -> R.string.map_help
+                        point == null && !routeMode -> R.string.map_help
                         else -> null
                     }
                     locationMessage?.let {
                         Text(stringResource(it), Modifier.padding(horizontal = 4.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
-                    TimerRow(minutes, session) { showTimer = true }
-                    PointCard(point, active, !status.locksPoint) { editingCoordinate = it }
+                    SimulationBar(minutes, session, motion, editTimer = { showTimer = true }, editMotion = { showMotion = true })
+                    if (routeMode && !status.locksPoint) RouteEditor(route, undoRoute, clearRoute)
+                    val pointLabel = when {
+                        active && motion.mode != MotionMode.FIXED -> R.string.motion_live_point
+                        routeMode && point != null -> R.string.motion_route_start
+                        point == null -> R.string.point_not_selected
+                        else -> R.string.selected_point
+                    }
+                    PointCard(point, pointLabel, active, !status.locksPoint) { editingCoordinate = it }
                     val notice = when {
                         locationOff -> R.string.enable_location
                         status == MockStatus.STOP_FAILED -> R.string.stop_failed
                         status == MockStatus.FAILED -> R.string.start_failed
+                        status == MockStatus.ROUTE_COMPLETE -> R.string.motion_route_finished
                         needsSetup -> R.string.setup_required
                         else -> null
                     }
@@ -486,7 +573,7 @@ private fun GeoScreen(
                     }
                 }
                 Button(
-                    onClick = action, enabled = !transient && (active || needsSetup || point != null),
+                    onClick = action, enabled = !transient && (active || needsSetup || canStart),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).heightIn(min = 56.dp),
                     colors = if (active) ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -519,6 +606,12 @@ private fun GeoScreen(
         TimerDialog(minutes, close = { showTimer = false }) {
             changeMinutes(it)
             showTimer = false
+        }
+    }
+    if (showMotion && !status.locksPoint) {
+        MotionDialog(motion, close = { showMotion = false }) {
+            changeMotion(it)
+            showMotion = false
         }
     }
     if (showSettings) {
@@ -603,12 +696,12 @@ private fun Header(openSettings: () -> Unit) {
 }
 
 @Composable
-private fun PointCard(point: GeoPoint?, active: Boolean, editable: Boolean, edit: (CoordinateAxis) -> Unit) {
+private fun PointCard(point: GeoPoint?, label: Int, active: Boolean, editable: Boolean, edit: (CoordinateAxis) -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(if (point == null) R.string.point_not_selected else R.string.selected_point), Modifier.weight(1f),
+                Text(stringResource(label), Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 if (!editable) StatusPill(active)
             }

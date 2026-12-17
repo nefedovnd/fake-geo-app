@@ -80,6 +80,19 @@ private data class Camera(val latitude: Double, val longitude: Double, val zoom:
         origin.x + (wrapLongitude(point.longitude - longitude) * scale).toFloat(),
         origin.y + ((latitude - point.latitude) * scale).toFloat(),
     )
+
+    fun projectPath(points: List<GeoPoint>, origin: Offset, scale: Float, world: Int, closed: Boolean): Path {
+        var previousLongitude = longitude
+        return Path().apply {
+            points.forEachIndexed { index, point ->
+                previousLongitude += wrapLongitude(point.longitude - previousLongitude)
+                val x = origin.x + ((previousLongitude - longitude + 360 * world) * scale).toFloat()
+                val y = origin.y + ((latitude - point.latitude) * scale).toFloat()
+                if (index == 0) moveTo(x, y) else lineTo(x, y)
+            }
+            if (closed) close()
+        }
+    }
 }
 
 private const val MinZoom = .8f
@@ -97,6 +110,7 @@ internal fun WorldMap(
     active: Boolean,
     pointEditable: Boolean,
     focus: MapFocus?,
+    preview: MotionPreview,
     dark: Boolean,
     palette: ThemePalette,
     onPoint: (GeoPoint) -> Unit,
@@ -180,6 +194,18 @@ internal fun WorldMap(
                     val x = center.x + ((longitude - camera.longitude) * scale).toFloat()
                     if (x in 0f..size.width) drawLine(grid, Offset(x, mapTop), Offset(x, mapBottom), 1.dp.toPx())
                 }
+                for (world in -1..1) {
+                    if (preview.boundary.isNotEmpty()) {
+                        val area = camera.projectPath(preview.boundary, center, scale, world, closed = true)
+                        drawPath(area, colors.primary.copy(alpha = .20f))
+                        drawPath(area, colors.primary, style = Stroke(1.5.dp.toPx()))
+                    }
+                    if (preview.route.size >= 2) {
+                        val path = camera.projectPath(preview.route, center, scale, world, closed = false)
+                        drawPath(path, colors.primary, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
+                    }
+                }
+                preview.waypoints.forEach { drawCircle(colors.primary, 4.dp.toPx(), camera.project(it, center, scale)) }
                 if (point != null) {
                     val marker = camera.project(point, center, scale)
                     drawCircle(markerColor.copy(alpha = .19f), 19.dp.toPx(), marker)

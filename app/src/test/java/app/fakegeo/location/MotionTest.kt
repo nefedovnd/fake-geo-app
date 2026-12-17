@@ -1,0 +1,52 @@
+package app.fakegeo.location
+
+import org.junit.Assert.*
+import org.junit.Test
+import kotlin.math.abs
+import kotlin.random.Random
+
+class MotionTest {
+    @Test
+    fun routeFollowsLegsAtRequestedSpeedAndStopsAtTheLastPoint() {
+        val start = GeoPoint(0.0, 0.0)
+        val corner = start.offset(100.0, 90.0)
+        val end = corner.offset(100.0, 0.0)
+        val playback = MotionPlayback(MotionPlan.Route(listOf(start, corner, end), 36.0))
+
+        val firstLeg = playback.at(5_000)
+        assertEquals(50.0, start.distanceTo(firstLeg.point), .01)
+        assertEquals(10f, firstLeg.metersPerSecond, .001f)
+        assertEquals(90f, firstLeg.bearing!!, .01f)
+        val secondLeg = playback.at(15_000)
+        assertEquals(50.0, corner.distanceTo(secondLeg.point), .01)
+        assertTrue(secondLeg.point.latitude > corner.latitude)
+        val last = playback.at(25_000)
+        assertTrue(last.finished)
+        assertEquals(end, last.point)
+        assertEquals(0f, last.metersPerSecond, 0f)
+    }
+
+    @Test
+    fun radiusStaysBoundedAndContinuousEvenWhenSamplingLongAfterStart() {
+        val origin = GeoPoint(55.7558, 179.9999)
+        val playback = MotionPlayback(MotionPlan.Radius(origin, 150, 18.0), Random(42))
+        assertEquals(origin, playback.at(0).point)
+        for (elapsed in 172_800_000L..173_000_000L step 1_000L) {
+            val current = playback.at(elapsed)
+            val next = playback.at(elapsed + 500)
+            assertTrue(origin.distanceTo(current.point) <= 150.01)
+            assertTrue(current.point.distanceTo(next.point) <= 2.51)
+            assertFalse(current.finished)
+        }
+    }
+
+    @Test
+    fun routeCrossesTheAntimeridianByTheShortPathAndRejectsDuplicateOnlyRoutes() {
+        val first = GeoPoint(0.0, 179.999)
+        val last = GeoPoint(0.0, -179.999)
+        val playback = MotionPlayback(MotionPlan.Route(listOf(first, last), 36.0))
+        val middle = playback.at(playback.durationMillis!! / 2).point
+        assertTrue(abs(abs(middle.longitude) - 180) < .0001)
+        assertNull(MotionSettings(mode = MotionMode.ROUTE).plan(null, listOf(first, first)))
+    }
+}
