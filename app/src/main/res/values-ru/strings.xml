@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="screen_title">Подмена геолокации</string>
+    <string name="screen_description">Выберите точку для подмены местоположения.</string>
+    <string name="map_label">Офлайн-карта мира</string>
+    <string name="map_help">Нажмите на карту, чтобы выбрать точку</string>
+    <string name="zoom_in">Приблизить</string>
+    <string name="zoom_out">Отдалить</string>
+    <string name="center_marker">Показать выбранную точку</string>
+    <string name="selected_point">Выбранная точка</string>
+    <string name="coordinates">Координаты</string>
+    <string name="latitude">Широта</string>
+    <string name="longitude">Долгота</string>
+    <string name="latitude_range">Введите широту от −90 до 90</string>
+    <string name="longitude_range">Введите долготу от −180 до 180</string>
+    <string name="edit_point">Изменить</string>
+    <string name="save_point">Выбрать точку</string>
+    <string name="cancel">Отмена</string>
+    <string name="start">Включить подмену</string>
+    <string name="starting">Включаем…</string>
+    <string name="stop">Остановить подмену</string>
+    <string name="stopping">Останавливаем…</string>
+    <string name="status_active">Активна</string>
+    <string name="status_inactive">Выключена</string>
+    <string name="setup_title">Параметры разработчика</string>
+    <string name="setup_button">Настроить Android</string>
+    <string name="setup_instructions">В разделе «Выбрать приложение для фиктивных местоположений» укажите Fake Geo. Чтобы открыть параметры разработчика, семь раз нажмите «Номер сборки» в разделе «О телефоне».</string>
+    <string name="open_settings">Открыть настройки Android</string>
+    <string name="setup_required">Выберите Fake Geo для фиктивных местоположений.</string>
+    <string name="enable_location">Включите геолокацию в настройках Android.</string>
+    <string name="location_settings">Настройки геолокации</string>
+    <string name="start_failed">Android не смог включить подмену. Попробуйте ещё раз.</string>
+    <string name="stop_failed">Android изменил разрешение на подмену. Проверьте параметры разработчика.</string>
+    <string name="service_channel">Подмена геолокации</string>
+    <string name="notification_active">Подмена геолокации активна</string>
+    <string name="notification_stop">Остановить</string>
+</resources>

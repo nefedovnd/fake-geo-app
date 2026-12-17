@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Fake Geo</string>
+    <string name="screen_title">Mock location</string>
+    <string name="screen_description">Choose a point to use as your location.</string>
+    <string name="map_label">Offline world map</string>
+    <string name="map_help">Tap the map to set a point</string>
+    <string name="zoom_in">Zoom in</string>
+    <string name="zoom_out">Zoom out</string>
+    <string name="center_marker">Center on selected point</string>
+    <string name="selected_point">Selected point</string>
+    <string name="coordinates">Coordinates</string>
+    <string name="latitude">Latitude</string>
+    <string name="longitude">Longitude</string>
+    <string name="latitude_range">Enter a latitude from −90 to 90</string>
+    <string name="longitude_range">Enter a longitude from −180 to 180</string>
+    <string name="edit_point">Edit</string>
+    <string name="save_point">Select point</string>
+    <string name="cancel">Cancel</string>
+    <string name="start">Start mock location</string>
+    <string name="starting">Starting…</string>
+    <string name="stop">Stop mock location</string>
+    <string name="stopping">Stopping…</string>
+    <string name="status_active">Active</string>
+    <string name="status_inactive">Inactive</string>
+    <string name="setup_title">Developer options</string>
+    <string name="setup_button">Set up Android</string>
+    <string name="setup_instructions">Under “Select mock location app,” choose Fake Geo. If the menu is hidden, tap “Build number” seven times in About phone.</string>
+    <string name="open_settings">Open Android settings</string>
+    <string name="setup_required">Select Fake Geo as the mock location app.</string>
+    <string name="enable_location">Turn on Location in Android settings.</string>
+    <string name="location_settings">Location settings</string>
+    <string name="start_failed">Android couldn’t start mock location. Try again.</string>
+    <string name="stop_failed">Android changed the mock location permission. Check Developer options.</string>
+    <string name="service_channel">Mock location</string>
+    <string name="notification_active">Mock location is active</string>
+    <string name="notification_stop">Stop</string>
+</resources>
