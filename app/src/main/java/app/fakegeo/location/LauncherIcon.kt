@@ -1,0 +1,49 @@
+package app.fakegeo.location
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.os.Build
+
+private enum class LauncherIcon(val alias: String, val palette: ThemePalette, val mode: ThemeMode) {
+    PURPLE_SYSTEM("MainActivity", ThemePalette.PURPLE, ThemeMode.SYSTEM),
+    PURPLE_LIGHT("PurpleLightLauncher", ThemePalette.PURPLE, ThemeMode.LIGHT),
+    PURPLE_DARK("PurpleDarkLauncher", ThemePalette.PURPLE, ThemeMode.DARK),
+    BLUE_SYSTEM("BlueSystemLauncher", ThemePalette.BLUE, ThemeMode.SYSTEM),
+    BLUE_LIGHT("BlueLightLauncher", ThemePalette.BLUE, ThemeMode.LIGHT),
+    BLUE_DARK("BlueDarkLauncher", ThemePalette.BLUE, ThemeMode.DARK),
+}
+
+internal val Configuration.isNightMode: Boolean
+    get() = (uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+internal fun Context.updateLauncherIcon(appearance: Appearance, systemIsDark: Boolean = resources.configuration.isNightMode) {
+    val manager = packageManager
+    // Choose a different launcher entry in system night mode because some launchers cache the daytime icon.
+    val mode = if (appearance.mode == ThemeMode.SYSTEM && systemIsDark) ThemeMode.DARK else appearance.mode
+    val selected = LauncherIcon.entries.first { it.palette == appearance.palette && it.mode == mode }
+    val changes = (listOf(selected) + LauncherIcon.entries.filter { it != selected }).mapNotNull { icon ->
+        val component = ComponentName(packageName, "$packageName.${icon.alias}")
+        val enabled = when (manager.getComponentEnabledSetting(component)) {
+            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> icon == LauncherIcon.PURPLE_SYSTEM
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+            else -> false
+        }
+        val shouldEnable = icon == selected
+        if (enabled == shouldEnable) return@mapNotNull null
+        component to if (shouldEnable) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+    }
+    if (changes.isEmpty()) return
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        manager.setComponentEnabledSettings(changes.map { (component, state) ->
+            PackageManager.ComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
+        })
+    } else {
+        for ((component, state) in changes) {
+            manager.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
+        }
+    }
+}

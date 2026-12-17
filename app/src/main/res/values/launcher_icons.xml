@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="mipmap" name="ic_launcher">@mipmap/ic_launcher_purple_light</item>
+    <item type="mipmap" name="ic_launcher_blue">@mipmap/ic_launcher_blue_light</item>
+</resources>

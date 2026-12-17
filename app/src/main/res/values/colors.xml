@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="launcher_background">#513879</color>
+    <color name="launcher_purple_light">#513879</color>
+    <color name="launcher_purple_dark">#261A3B</color>
+    <color name="launcher_blue_light">#0B57D0</color>
+    <color name="launcher_blue_dark">#182B47</color>
 </resources>

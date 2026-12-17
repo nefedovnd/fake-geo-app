@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -90,6 +91,7 @@ internal fun WorldMap(
     pointEditable: Boolean,
     focusRequest: Int,
     dark: Boolean,
+    palette: ThemePalette,
     onPoint: (GeoPoint) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -104,11 +106,23 @@ internal fun WorldMap(
         if (focusRequest > 0) camera = camera.copy(latitude = point.latitude, longitude = point.longitude)
     }
     val mapLabel = stringResource(R.string.map_label)
-    val ink = if (dark) Color(0xFFF9F2FF) else Color(0xFF452F69)
-    val landColor = if (dark) Color(0xFFBDA9E8) else Color(0xFF8066B0)
-    val markerColor = if (active) MaterialTheme.colorScheme.secondary else ink
-    val background = if (dark) listOf(Color(0xFF37245C), Color(0xFF695098)) else
-        listOf(Color(0xFFE9DDFB), Color(0xFFCFC0EE))
+    val colors = MaterialTheme.colorScheme
+    val ink = when {
+        palette == ThemePalette.BLUE -> colors.onPrimaryContainer
+        dark -> Color(0xFFF9F2FF)
+        else -> Color(0xFF452F69)
+    }
+    val landColor = when {
+        palette == ThemePalette.BLUE -> colors.primary
+        dark -> Color(0xFFBDA9E8)
+        else -> Color(0xFF8066B0)
+    }
+    val markerColor = if (active) colors.secondary else ink
+    val background = when {
+        palette == ThemePalette.BLUE -> listOf(colors.primaryContainer, lerp(colors.primaryContainer, colors.primary, .22f))
+        dark -> listOf(Color(0xFF37245C), Color(0xFF695098))
+        else -> listOf(Color(0xFFE9DDFB), Color(0xFFCFC0EE))
+    }
 
     Box(modifier.clip(RoundedCornerShape(32.dp)).background(Brush.linearGradient(background))) {
         Canvas(

@@ -201,7 +201,7 @@ internal class MockLocationService : Service() {
             NotificationChannel(Channel, getString(R.string.service_channel), NotificationManager.IMPORTANCE_LOW)
         )
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags)
+        val open = PendingIntent.getActivity(this, 0, Intent(this, GeoActivity::class.java), flags)
         val stop = PendingIntent.getService(
             this, 1, Intent(this, MockLocationService::class.java).setAction(StopAction), flags,
         )

@@ -66,6 +66,11 @@
     <string name="theme_system">Follow system</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
+    <string name="theme_mode_label">Mode</string>
+    <string name="theme_palette_label">Palette</string>
+    <string name="palette_purple">Purple</string>
+    <string name="palette_blue">Blue</string>
+    <string name="theme_summary">%1$s · %2$s</string>
     <string name="map_detailed">Detailed street map</string>
     <string name="map_show_streets">Street map</string>
     <string name="map_show_offline">Offline map</string>

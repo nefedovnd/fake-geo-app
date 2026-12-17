@@ -76,13 +76,13 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
-    private val preferences by lazy { getSharedPreferences("point", MODE_PRIVATE) }
+class GeoActivity : ComponentActivity() {
+    private val preferences by lazy { getSharedPreferences(PreferencesFile, MODE_PRIVATE) }
     private val updates by viewModels<AppUpdates>()
     private var allowed by mutableStateOf(false)
     private var point by mutableStateOf(GeoPoint.Initial)
     private var minutes by mutableIntStateOf(0)
-    private var themeMode by mutableStateOf(ThemeMode.SYSTEM)
+    private var appearance by mutableStateOf(Appearance())
     private var preferStreetMap by mutableStateOf(true)
     private val installSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val ready = updates.state.value as? AppUpdate.Ready
@@ -98,8 +98,8 @@ class MainActivity : ComponentActivity() {
             GeoPoint.checked(savedLatitude, savedLongitude)?.let { point = it }
         }
         minutes = preferences.getInt("mock_minutes", 0).coerceIn(0, MaxMockMinutes)
-        val savedTheme = preferences.getString("theme_mode", null)
-        themeMode = ThemeMode.entries.firstOrNull { it.name == savedTheme } ?: ThemeMode.SYSTEM
+        appearance = preferences.readAppearance()
+        updateLauncherIcon(appearance)
         preferStreetMap = preferences.getBoolean("street_map", true)
         updates.check()
         setContent {
@@ -109,18 +109,18 @@ class MainActivity : ComponentActivity() {
             val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
                 MockLocationService.start(this, point, minutes)
             }
-            val dark = themeMode.usesDarkColors(isSystemInDarkTheme())
+            val dark = appearance.mode.usesDarkColors(isSystemInDarkTheme())
             SideEffect {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = !dark
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            GeoTheme(dark) {
+            GeoTheme(appearance.palette, dark) {
                 GeoScreen(
                     point = point, session = session, allowed = allowed,
                     minutes = minutes, changeMinutes = ::selectDuration,
-                    themeMode = themeMode, dark = dark, changeTheme = ::selectTheme,
+                    appearance = appearance, dark = dark, changeAppearance = ::selectAppearance,
                     preferStreetMap = preferStreetMap, changeMap = ::selectMap,
                     version = updates.installedVersion, update = update,
                     checkUpdate = { updates.check(manual = true) }, downloadUpdate = updates::download,
@@ -182,9 +182,14 @@ class MainActivity : ComponentActivity() {
         preferences.edit { putInt("mock_minutes", newMinutes) }
     }
 
-    private fun selectTheme(theme: ThemeMode) {
-        themeMode = theme
-        preferences.edit { putString("theme_mode", theme.name) }
+    private fun selectAppearance(choice: Appearance) {
+        if (appearance == choice) return
+        appearance = choice
+        preferences.edit {
+            putString("theme_mode", choice.mode.name)
+            putString("theme_palette", choice.palette.name)
+        }
+        updateLauncherIcon(choice)
     }
 
     private fun selectMap(useStreets: Boolean) {
@@ -208,11 +213,11 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val sessions = MockLocationService.session
             if (sessions.first { it.status != MockStatus.STARTING }.status == MockStatus.ACTIVE) {
-                MockLocationService.stop(this@MainActivity)
+                MockLocationService.stop(this@GeoActivity)
             }
             sessions.first { !it.status.locksPoint }
             try {
-                val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.updates", ready.apk)
+                val uri = FileProvider.getUriForFile(this@GeoActivity, "$packageName.updates", ready.apk)
                 startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
             } catch (_: ActivityNotFoundException) {
@@ -243,9 +248,9 @@ private fun GeoScreen(
     allowed: Boolean,
     minutes: Int,
     changeMinutes: (Int) -> Unit,
-    themeMode: ThemeMode,
+    appearance: Appearance,
     dark: Boolean,
-    changeTheme: (ThemeMode) -> Unit,
+    changeAppearance: (Appearance) -> Unit,
     preferStreetMap: Boolean,
     changeMap: (Boolean) -> Unit,
     version: String,
@@ -300,7 +305,7 @@ private fun GeoScreen(
                             style = MaterialTheme.typography.bodyMedium)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        MapPanel(point, active, !status.locksPoint, focusRequest, dark, preferStreetMap, changeMap, select,
+                        MapPanel(point, active, !status.locksPoint, focusRequest, dark, appearance.palette, preferStreetMap, changeMap, select,
                             Modifier.fillMaxWidth().height(310.dp))
                         if (!status.locksPoint) {
                             Text(stringResource(R.string.map_help), Modifier.padding(horizontal = 5.dp),
@@ -385,7 +390,8 @@ private fun GeoScreen(
                     }) {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(stringResource(R.string.theme_title))
-                            Text(stringResource(themeMode.label), style = MaterialTheme.typography.bodySmall,
+                            Text(stringResource(R.string.theme_summary, stringResource(appearance.mode.label),
+                                stringResource(appearance.palette.label)), style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -403,7 +409,7 @@ private fun GeoScreen(
         )
     }
     if (showTheme) {
-        ThemeDialog(themeMode, choose = changeTheme, close = { showTheme = false })
+        ThemeDialog(appearance, choose = changeAppearance, close = { showTheme = false })
     }
     if (showUpdates) {
         UpdateDialog(version, update, status.locksPoint, close = { showUpdates = false }, checkUpdate, downloadUpdate, installUpdate)

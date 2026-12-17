@@ -72,6 +72,7 @@ private const val DarkStyle = "https://tiles.openfreemap.org/styles/fiord"
 private const val SelectedSource = "fake-geo-selected-point"
 private const val MarkerHalo = "fake-geo-marker-halo"
 private const val MarkerCenter = "fake-geo-marker-center"
+private const val HouseNumbers = "fake-geo-house-numbers"
 
 @Composable
 internal fun MapPanel(
@@ -80,6 +81,7 @@ internal fun MapPanel(
     pointEditable: Boolean,
     focusRequest: Int,
     dark: Boolean,
+    palette: ThemePalette,
     preferStreetMap: Boolean,
     changeMap: (Boolean) -> Unit,
     onPoint: (GeoPoint) -> Unit,
@@ -105,7 +107,7 @@ internal fun MapPanel(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            WorldMap(point, active, pointEditable, focusRequest, dark, onPoint = {
+            WorldMap(point, active, pointEditable, focusRequest, dark, palette, onPoint = {
                 camera = null
                 onPoint(it)
             }, modifier = Modifier.fillMaxSize())
@@ -164,7 +166,8 @@ private fun StreetMap(
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val markerInk = if (active) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+    val accent = MaterialTheme.colorScheme.primary
+    val markerInk = if (active) MaterialTheme.colorScheme.secondary else accent
     val markerOutline = MaterialTheme.colorScheme.surface
     val styleUrl = if (dark) DarkStyle else LightStyle
     val mapDescription = stringResource(R.string.map_detailed)
@@ -228,7 +231,7 @@ private fun StreetMap(
     LaunchedEffect(map, styleUrl) {
         rendered = false
         map?.setStyle(Style.Builder().fromUri(styleUrl)) { ready ->
-            ready.addAddressLabels(dark)
+            ready.addAddressLabels()
             ready.addSource(GeoJsonSource(SelectedSource, latestPoint.asPoint()))
             ready.addLayer(CircleLayer(MarkerHalo, SelectedSource).withProperties(
                 PropertyFactory.circleRadius(16f), PropertyFactory.circleOpacity(.22f),
@@ -245,12 +248,15 @@ private fun StreetMap(
             if (style == null) latestFailure() else rendered = true
         }
     }
-    LaunchedEffect(style, point, markerInk, markerOutline) {
+    LaunchedEffect(style, point, accent, markerInk, markerOutline) {
         val ready = style ?: return@LaunchedEffect
         ready.getSourceAs<GeoJsonSource>(SelectedSource)?.setGeoJson(point.asPoint())
         ready.getLayerAs<CircleLayer>(MarkerHalo)?.setProperties(PropertyFactory.circleColor(markerInk.toArgb()))
         ready.getLayerAs<CircleLayer>(MarkerCenter)?.setProperties(
             PropertyFactory.circleColor(markerInk.toArgb()), PropertyFactory.circleStrokeColor(markerOutline.toArgb()),
+        )
+        ready.getLayerAs<SymbolLayer>(HouseNumbers)?.setProperties(
+            PropertyFactory.textColor(accent.toArgb()), PropertyFactory.textHaloColor(markerOutline.toArgb()),
         )
     }
     LaunchedEffect(map, focusRequest) {
@@ -334,16 +340,12 @@ private fun MapLibreMap.focusPoint(point: GeoPoint) {
 private fun GeoPoint.asLatLng() = LatLng(latitude, longitude)
 private fun GeoPoint.asPoint() = Point.fromLngLat(longitude, latitude)
 
-private fun Style.addAddressLabels(dark: Boolean) {
-    val ink = if (dark) 0xFFE7E0EB.toInt() else 0xFF574780.toInt()
-    val halo = if (dark) 0xFF26242E.toInt() else 0xFFF9F4FC.toInt()
-    addLayer(SymbolLayer("fake-geo-house-numbers", "openmaptiles").withSourceLayer("housenumber")
+private fun Style.addAddressLabels() {
+    addLayer(SymbolLayer(HouseNumbers, "openmaptiles").withSourceLayer("housenumber")
         .withProperties(
             PropertyFactory.textField(Expression.get("housenumber")),
             PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
             PropertyFactory.textSize(11f),
-            PropertyFactory.textColor(ink),
-            PropertyFactory.textHaloColor(halo),
             PropertyFactory.textHaloWidth(1f),
         ).apply { minZoom = 17.2f })
 }
