@@ -20,6 +20,8 @@ internal enum class DeviceLocationState(val message: Int? = null) {
     NEEDS_PERMISSION(R.string.device_location_permission),
     DISABLED(R.string.enable_location),
     UNAVAILABLE(R.string.device_location_unavailable),
+    BEFORE_MOCK(R.string.device_location_before_mock),
+    MOCK_ACTIVE(R.string.device_location_mock_active),
 }
 
 internal fun Context.hasDeviceLocationPermission(): Boolean =

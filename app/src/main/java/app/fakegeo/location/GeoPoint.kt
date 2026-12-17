@@ -21,6 +21,8 @@ internal data class GeoPoint(val latitude: Double, val longitude: Double) {
     }
 }
 
+internal data class MapFocus(val point: GeoPoint, val revision: Int)
+
 private val CoordinatePattern = Regex("[+-]?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)")
 
 internal fun parseCoordinate(text: String, limit: Int): Double? {

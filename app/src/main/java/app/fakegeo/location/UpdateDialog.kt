@@ -1,17 +1,50 @@
 package app.fakegeo.location
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun UpdateNotice(version: String, open: () -> Unit, dismiss: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        shape = RoundedCornerShape(18.dp), color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.updates_available, version),
+                Modifier.weight(1f).clickable(role = Role.Button, onClick = open)
+                    .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 14.dp),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            IconButton(onClick = dismiss) {
+                Icon(Icons.Default.Close, stringResource(R.string.updates_hide_notice))
+            }
+        }
+    }
+}
 
 @Composable
 internal fun UpdateDialog(

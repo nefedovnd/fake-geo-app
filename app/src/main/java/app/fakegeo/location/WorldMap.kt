@@ -75,10 +75,16 @@ private data class Camera(val latitude: Double, val longitude: Double, val zoom:
             wrapLongitude(longitude + (tap.x - width / 2) / scale),
         )?.rounded()
     }
+
+    fun project(point: GeoPoint, origin: Offset, scale: Float) = Offset(
+        origin.x + (wrapLongitude(point.longitude - longitude) * scale).toFloat(),
+        origin.y + ((latitude - point.latitude) * scale).toFloat(),
+    )
 }
 
 private const val MinZoom = .8f
 private const val MaxZoom = 48f
+internal val DeviceMarkerColor = Color(0xFF3789EF)
 private val CameraSaver = listSaver<Camera, Double>(
     save = { listOf(it.latitude, it.longitude, it.zoom.toDouble()) },
     restore = { Camera(it[0], it[1], it[2].toFloat()) },
@@ -87,12 +93,15 @@ private val CameraSaver = listSaver<Camera, Double>(
 @Composable
 internal fun WorldMap(
     point: GeoPoint?,
+    devicePoint: GeoPoint?,
     active: Boolean,
     pointEditable: Boolean,
-    focusRequest: Int,
+    focus: MapFocus?,
     dark: Boolean,
     palette: ThemePalette,
     onPoint: (GeoPoint) -> Unit,
+    locate: () -> Unit,
+    locating: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current.applicationContext
@@ -100,10 +109,11 @@ internal fun WorldMap(
         value = withContext(Dispatchers.IO) { readLand(context) }
     }
     var camera by rememberSaveable(stateSaver = CameraSaver) {
-        mutableStateOf(Camera((point?.latitude ?: 0.0) / 2, point?.longitude ?: 0.0))
+        val initial = focus?.point ?: point ?: devicePoint
+        mutableStateOf(Camera((initial?.latitude ?: 0.0) / 2, initial?.longitude ?: 0.0))
     }
-    LaunchedEffect(focusRequest) {
-        if (focusRequest > 0 && point != null) camera = camera.copy(latitude = point.latitude, longitude = point.longitude)
+    LaunchedEffect(focus) {
+        focus?.point?.let { camera = camera.copy(latitude = it.latitude, longitude = it.longitude) }
     }
     val mapLabel = stringResource(R.string.map_label)
     val colors = MaterialTheme.colorScheme
@@ -171,13 +181,15 @@ internal fun WorldMap(
                     if (x in 0f..size.width) drawLine(grid, Offset(x, mapTop), Offset(x, mapBottom), 1.dp.toPx())
                 }
                 if (point != null) {
-                    val marker = Offset(
-                        center.x + (wrapLongitude(point.longitude - camera.longitude) * scale).toFloat(),
-                        center.y + ((camera.latitude - point.latitude) * scale).toFloat(),
-                    )
+                    val marker = camera.project(point, center, scale)
                     drawCircle(markerColor.copy(alpha = .19f), 19.dp.toPx(), marker)
                     drawCircle(markerColor, 10.dp.toPx(), marker, style = Stroke(2.dp.toPx()))
                     drawCircle(markerColor, 4.dp.toPx(), marker)
+                }
+                if (devicePoint != null && devicePoint != point) {
+                    val marker = camera.project(devicePoint, center, scale)
+                    drawCircle(Color.White, 7.dp.toPx(), marker)
+                    drawCircle(DeviceMarkerColor, 5.dp.toPx(), marker)
                 }
             }
         }
@@ -195,12 +207,10 @@ internal fun WorldMap(
             zoomOut = {
                 camera = camera.copy(zoom = (camera.zoom / 1.65f).coerceAtLeast(MinZoom))
             },
-            center = {
-                if (point != null) camera = camera.copy(latitude = point.latitude, longitude = point.longitude)
-            },
+            locate = locate,
             canZoomIn = camera.zoom < MaxZoom,
             canZoomOut = camera.zoom > MinZoom,
-            canCenter = point != null,
+            canLocate = !locating,
             modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
         )
     }
@@ -210,16 +220,16 @@ internal fun WorldMap(
 internal fun MapControls(
     zoomIn: () -> Unit,
     zoomOut: () -> Unit,
-    center: () -> Unit,
+    locate: () -> Unit,
     canZoomIn: Boolean,
     canZoomOut: Boolean,
-    canCenter: Boolean,
+    canLocate: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         MapButton(R.string.zoom_in, canZoomIn, zoomIn) { ZoomMark(plus = true) }
         MapButton(R.string.zoom_out, canZoomOut, zoomOut) { ZoomMark(plus = false) }
-        MapButton(R.string.center_marker, canCenter, center) {
+        MapButton(R.string.my_location, canLocate, locate) {
             Icon(painterResource(R.drawable.ic_target), null, Modifier.size(19.dp))
         }
     }

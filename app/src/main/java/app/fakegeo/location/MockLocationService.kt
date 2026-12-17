@@ -26,7 +26,12 @@ internal enum class MockStatus {
     val locksPoint: Boolean get() = this == STARTING || this == ACTIVE || this == STOPPING
 }
 
-internal data class MockSession(val status: MockStatus, val endsAt: Long? = null, val point: GeoPoint? = null)
+internal data class MockSession(
+    val status: MockStatus,
+    val endsAt: Long? = null,
+    val point: GeoPoint? = null,
+    val devicePoint: GeoPoint? = null,
+)
 
 internal const val MaxMockMinutes = 1_440
 
@@ -59,7 +64,7 @@ internal class MockLocationService : Service() {
         if (intent.action == StopAction || intent.action == ExpireAction) {
             val expires = intent.action == ExpireAction
             if (!expires || endsAt == intent.getLongExtra(Deadline, -1)) {
-                state.value = MockSession(MockStatus.STOPPING)
+                state.value = state.value.copy(status = MockStatus.STOPPING)
                 finish(MockStatus.IDLE)
             } else if (point == null) {
                 stopSelf(startId)
@@ -150,7 +155,7 @@ internal class MockLocationService : Service() {
                 }
                 manager.setTestProviderLocation(provider, location)
             }
-            state.value = MockSession(MockStatus.ACTIVE, endsAt, point)
+            state.value = MockSession(MockStatus.ACTIVE, endsAt, point, state.value.devicePoint)
             val delay = endsAt?.let { (it - SystemClock.elapsedRealtime()).coerceIn(0L, 1_000L) } ?: 1_000L
             handler.postDelayed(refresh, delay)
         } catch (_: SecurityException) {
@@ -234,9 +239,9 @@ internal class MockLocationService : Service() {
         private val state = MutableStateFlow(MockSession(MockStatus.IDLE))
         val session = state.asStateFlow()
 
-        fun start(context: Context, point: GeoPoint, minutes: Int) {
+        fun start(context: Context, point: GeoPoint, minutes: Int, devicePoint: GeoPoint?) {
             if (state.value.status.locksPoint) return
-            state.value = MockSession(MockStatus.STARTING, point = point)
+            state.value = MockSession(MockStatus.STARTING, point = point, devicePoint = devicePoint)
             try {
                 context.startForegroundService(
                     Intent(context, MockLocationService::class.java).setAction(StartAction)
@@ -249,7 +254,7 @@ internal class MockLocationService : Service() {
 
         fun stop(context: Context) {
             if (state.value.status != MockStatus.ACTIVE) return
-            state.value = MockSession(MockStatus.STOPPING)
+            state.value = state.value.copy(status = MockStatus.STOPPING)
             if (!context.stopService(Intent(context, MockLocationService::class.java))) {
                 state.value = MockSession(MockStatus.IDLE)
             }

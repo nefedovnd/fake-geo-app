@@ -1,25 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="screen_title">Подмена геолокации</string>
-    <string name="screen_description">Выберите точку для подмены местоположения.</string>
     <string name="map_label">Офлайн-карта мира</string>
     <string name="map_help">Нажмите на карту, чтобы выбрать точку</string>
     <string name="zoom_in">Приблизить</string>
     <string name="zoom_out">Отдалить</string>
-    <string name="center_marker">Показать выбранную точку</string>
     <string name="selected_point">Выбранная точка</string>
     <string name="point_not_selected">Точка не выбрана</string>
     <string name="my_location">Моё местоположение</string>
     <string name="finding_device_location">Определяем местоположение…</string>
     <string name="device_location_permission">Разрешите доступ к геолокации, чтобы показать ваше местоположение на карте.</string>
     <string name="device_location_unavailable">Не удалось определить местоположение. Попробуйте ещё раз или выберите точку на карте.</string>
-    <string name="enter_coordinates">Ввести координаты</string>
+    <string name="device_location_before_mock">Последнее реальное местоположение до подмены.</string>
+    <string name="device_location_mock_active">Остановите подмену, чтобы определить реальное местоположение.</string>
+    <string name="coordinate_empty">—</string>
     <string name="coordinates">Координаты</string>
     <string name="latitude">Широта</string>
     <string name="longitude">Долгота</string>
     <string name="latitude_range">Введите широту от −90 до 90</string>
     <string name="longitude_range">Введите долготу от −180 до 180</string>
-    <string name="edit_point">Изменить</string>
     <string name="save_point">Выбрать точку</string>
     <string name="cancel">Отмена</string>
     <string name="start">Включить подмену</string>
@@ -55,6 +53,7 @@
     <string name="updates_checking">Проверяем GitHub Releases…</string>
     <string name="updates_current">Установлена последняя версия.</string>
     <string name="updates_available">Доступна версия %1$s</string>
+    <string name="updates_hide_notice">Скрыть уведомление об обновлении</string>
     <string name="updates_download">Скачать обновление</string>
     <string name="updates_downloading">Скачивание · %1$d%%</string>
     <string name="updates_ready">Версия %1$s готова к установке.</string>

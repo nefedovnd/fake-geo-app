@@ -63,18 +63,29 @@ internal sealed interface AppUpdate {
     data class DownloadFailed(val release: AppRelease, val verification: Boolean) : AppUpdate
 }
 
+internal val AppUpdate.availableVersion: String?
+    get() = when (this) {
+        is AppUpdate.Available -> release.version.toString()
+        is AppUpdate.Downloading -> release.version.toString()
+        is AppUpdate.Ready -> release.version.toString()
+        is AppUpdate.DownloadFailed -> release.version.toString()
+        else -> null
+    }
+
 internal class AppUpdates(application: Application) : AndroidViewModel(application) {
     private val preferences = application.getSharedPreferences("updates", Context.MODE_PRIVATE)
     private val installed = installedPackage(application)
     private val _state = MutableStateFlow<AppUpdate>(AppUpdate.Idle)
+    private var lastCheckInProcess = 0L
     val state = _state.asStateFlow()
     val installedVersion = installed.versionName.orEmpty()
 
     fun check(manual: Boolean = false) {
         if (_state.value is AppUpdate.Checking || _state.value is AppUpdate.Downloading) return
         val now = System.currentTimeMillis()
-        val lastCheck = preferences.getLong("last_current_check", 0L)
-        if (!manual && (_state.value != AppUpdate.Idle || now - lastCheck in 0 until CheckInterval)) return
+        val lastCheck = maxOf(lastCheckInProcess, preferences.getLong("last_current_check", 0L))
+        if (!manual && (_state.value is AppUpdate.Ready || now - lastCheck in 0 until CheckInterval)) return
+        lastCheckInProcess = now
         _state.value = AppUpdate.Checking
         viewModelScope.launch {
             try {

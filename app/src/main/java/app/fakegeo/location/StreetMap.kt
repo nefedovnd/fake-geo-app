@@ -26,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -71,48 +70,54 @@ private const val MinStreetZoom = 1.0
 private const val MaxStreetZoom = 20.0
 private const val LightStyle = "https://tiles.openfreemap.org/styles/bright"
 private const val DarkStyle = "https://tiles.openfreemap.org/styles/fiord"
-private const val SelectedSource = "fake-geo-selected-point"
+private const val MarkerSource = "fake-geo-points"
 private const val MarkerHalo = "fake-geo-marker-halo"
 private const val MarkerCenter = "fake-geo-marker-center"
+private const val DeviceMarker = "fake-geo-device-marker"
 private const val HouseNumbers = "fake-geo-house-numbers"
 
 @Composable
 internal fun MapPanel(
     point: GeoPoint?,
+    devicePoint: GeoPoint?,
     active: Boolean,
     pointEditable: Boolean,
-    focusRequest: Int,
+    focus: MapFocus?,
     dark: Boolean,
     palette: ThemePalette,
     preferStreetMap: Boolean,
     changeMap: (Boolean) -> Unit,
     onPoint: (GeoPoint) -> Unit,
+    locate: () -> Unit,
+    locating: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val online = rememberNetworkAvailable()
-    val supportsStreetMap = online && (point == null || abs(point.latitude) <= MercatorLatitude)
+    val mapCenter = focus?.point ?: point ?: devicePoint
+    val supportsStreetMap = online && (mapCenter == null || abs(mapCenter.latitude) <= MercatorLatitude)
     var failed by remember(online, dark) { mutableStateOf(false) }
     var camera by rememberSaveable { mutableStateOf<CameraPosition?>(null) }
     val showStreets = preferStreetMap && supportsStreetMap && !failed
-    LaunchedEffect(focusRequest) {
-        if (!showStreets && focusRequest > 0) camera = null
+    LaunchedEffect(focus) {
+        if (!showStreets && focus != null) camera = null
     }
 
     Box(modifier) {
         if (showStreets) {
             StreetMap(
-                point, active, pointEditable, focusRequest, dark, camera,
+                point, devicePoint, active, pointEditable, focus, dark, camera,
                 onCamera = { camera = it },
                 onPoint = onPoint,
                 onOffline = { changeMap(false) },
                 onFailure = { failed = true },
+                locate = locate, locating = locating,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            WorldMap(point, active, pointEditable, focusRequest, dark, palette, onPoint = {
+            WorldMap(point, devicePoint, active, pointEditable, focus, dark, palette, onPoint = {
                 camera = null
                 onPoint(it)
-            }, modifier = Modifier.fillMaxSize())
+            }, locate = locate, locating = locating, modifier = Modifier.fillMaxSize())
             if (supportsStreetMap) {
                 MapModeButton(
                     label = if (failed) R.string.map_retry else R.string.map_show_streets,
@@ -155,15 +160,18 @@ private fun rememberNetworkAvailable(): Boolean {
 @Composable
 private fun StreetMap(
     point: GeoPoint?,
+    devicePoint: GeoPoint?,
     active: Boolean,
     pointEditable: Boolean,
-    focusRequest: Int,
+    focus: MapFocus?,
     dark: Boolean,
     savedCamera: CameraPosition?,
     onCamera: (CameraPosition) -> Unit,
     onPoint: (GeoPoint) -> Unit,
     onOffline: () -> Unit,
     onFailure: () -> Unit,
+    locate: () -> Unit,
+    locating: Boolean,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -174,6 +182,8 @@ private fun StreetMap(
     val styleUrl = if (dark) DarkStyle else LightStyle
     val mapDescription = stringResource(R.string.map_detailed)
     val latestPoint by rememberUpdatedState(point)
+    val latestDevicePoint by rememberUpdatedState(devicePoint)
+    val latestFocus by rememberUpdatedState(focus)
     val latestEditable by rememberUpdatedState(pointEditable)
     val latestSelection by rememberUpdatedState(onPoint)
     val latestCamera by rememberUpdatedState(onCamera)
@@ -188,7 +198,7 @@ private fun StreetMap(
     var style by remember(mapView, styleUrl) { mutableStateOf<Style?>(null) }
     var rendered by remember(mapView) { mutableStateOf(false) }
     var zoom by remember(mapView) { mutableStateOf(savedCamera?.zoom ?: if (point == null) MinStreetZoom else StreetZoom) }
-    var handledFocus by remember(mapView) { mutableIntStateOf(focusRequest) }
+    var handledFocus by remember(mapView) { mutableStateOf(focus) }
 
     DisposableEffect(mapView, lifecycle) {
         val fail = MapView.OnDidFailLoadingMapListener { latestFailure() }
@@ -201,7 +211,7 @@ private fun StreetMap(
             ready.setPrefetchZoomDelta(0)
             ready.uiSettings.isRotateGesturesEnabled = false
             ready.uiSettings.isTiltGesturesEnabled = false
-            val initialPoint = latestPoint
+            val initialPoint = latestFocus?.point ?: latestPoint ?: latestDevicePoint
             ready.cameraPosition = savedCamera ?: CameraPosition.Builder()
                 .target(initialPoint?.asLatLng() ?: LatLng(0.0, 0.0))
                 .zoom(if (initialPoint == null) MinStreetZoom else StreetZoom)
@@ -238,13 +248,20 @@ private fun StreetMap(
         rendered = false
         map?.setStyle(Style.Builder().fromUri(styleUrl)) { ready ->
             ready.addAddressLabels()
-            ready.addSource(GeoJsonSource(SelectedSource, latestPoint.markerFeatures()))
-            ready.addLayer(CircleLayer(MarkerHalo, SelectedSource).withProperties(
+            ready.addSource(GeoJsonSource(MarkerSource, markerFeatures(latestPoint, latestDevicePoint)))
+            val target = Expression.eq(Expression.get("kind"), Expression.literal("target"))
+            ready.addLayer(CircleLayer(MarkerHalo, MarkerSource).withFilter(target).withProperties(
                 PropertyFactory.circleRadius(16f), PropertyFactory.circleOpacity(.22f),
             ))
-            ready.addLayer(CircleLayer(MarkerCenter, SelectedSource).withProperties(
+            ready.addLayer(CircleLayer(MarkerCenter, MarkerSource).withFilter(target).withProperties(
                 PropertyFactory.circleRadius(7f), PropertyFactory.circleStrokeWidth(2.5f),
             ))
+            ready.addLayer(CircleLayer(DeviceMarker, MarkerSource)
+                .withFilter(Expression.eq(Expression.get("kind"), Expression.literal("device")))
+                .withProperties(
+                    PropertyFactory.circleRadius(5.5f), PropertyFactory.circleStrokeWidth(2f),
+                    PropertyFactory.circleColor(DeviceMarkerColor.toArgb()), PropertyFactory.circleStrokeColor(-1),
+                ))
             style = ready
         }
     }
@@ -254,9 +271,9 @@ private fun StreetMap(
             if (style == null) latestFailure() else rendered = true
         }
     }
-    LaunchedEffect(style, point, accent, markerInk, markerOutline) {
+    LaunchedEffect(style, point, devicePoint, accent, markerInk, markerOutline) {
         val ready = style ?: return@LaunchedEffect
-        ready.getSourceAs<GeoJsonSource>(SelectedSource)?.setGeoJson(point.markerFeatures())
+        ready.getSourceAs<GeoJsonSource>(MarkerSource)?.setGeoJson(markerFeatures(point, devicePoint))
         ready.getLayerAs<CircleLayer>(MarkerHalo)?.setProperties(PropertyFactory.circleColor(markerInk.toArgb()))
         ready.getLayerAs<CircleLayer>(MarkerCenter)?.setProperties(
             PropertyFactory.circleColor(markerInk.toArgb()), PropertyFactory.circleStrokeColor(markerOutline.toArgb()),
@@ -265,14 +282,12 @@ private fun StreetMap(
             PropertyFactory.textColor(accent.toArgb()), PropertyFactory.textHaloColor(markerOutline.toArgb()),
         )
     }
-    LaunchedEffect(map, focusRequest) {
+    LaunchedEffect(map, focus) {
         val ready = map ?: return@LaunchedEffect
-        if (focusRequest != handledFocus) {
-            handledFocus = focusRequest
-            latestPoint?.let {
-                rendered = false
-                ready.focusPoint(it)
-            }
+        if (focus != null && focus != handledFocus) {
+            handledFocus = focus
+            rendered = false
+            ready.focusPoint(focus.point)
         }
     }
 
@@ -293,10 +308,10 @@ private fun StreetMap(
         MapControls(
             zoomIn = { map?.animateCamera(CameraUpdateFactory.zoomIn(), 200) },
             zoomOut = { map?.animateCamera(CameraUpdateFactory.zoomOut(), 200) },
-            center = { point?.let { map?.focusPoint(it) } },
+            locate = locate,
             canZoomIn = zoom < MaxStreetZoom,
             canZoomOut = zoom > MinStreetZoom,
-            canCenter = point != null,
+            canLocate = !locating,
             modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
         )
     }
@@ -347,9 +362,12 @@ private fun MapLibreMap.focusPoint(point: GeoPoint) {
 }
 
 private fun GeoPoint.asLatLng() = LatLng(latitude, longitude)
-private fun GeoPoint?.markerFeatures(): FeatureCollection = FeatureCollection.fromFeatures(
-    if (this == null) emptyList() else listOf(Feature.fromGeometry(Point.fromLngLat(longitude, latitude)))
-)
+private fun markerFeatures(point: GeoPoint?, devicePoint: GeoPoint?): FeatureCollection {
+    fun marker(location: GeoPoint?, kind: String): Feature? = location?.takeIf { abs(it.latitude) <= MercatorLatitude }
+        ?.let { Feature.fromGeometry(Point.fromLngLat(it.longitude, it.latitude)).apply { addStringProperty("kind", kind) } }
+    val distinctDevicePoint = devicePoint?.takeUnless { it == point }
+    return FeatureCollection.fromFeatures(listOfNotNull(marker(point, "target"), marker(distinctDevicePoint, "device")))
+}
 
 private fun Style.addAddressLabels() {
     addLayer(SymbolLayer(HouseNumbers, "openmaptiles").withSourceLayer("housenumber")

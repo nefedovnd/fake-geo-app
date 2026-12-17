@@ -1,26 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">Fake Geo</string>
-    <string name="screen_title">Mock location</string>
-    <string name="screen_description">Choose a point to use as your location.</string>
     <string name="map_label">Offline world map</string>
     <string name="map_help">Tap the map to set a point</string>
     <string name="zoom_in">Zoom in</string>
     <string name="zoom_out">Zoom out</string>
-    <string name="center_marker">Center on selected point</string>
     <string name="selected_point">Selected point</string>
     <string name="point_not_selected">No point selected</string>
     <string name="my_location">My location</string>
     <string name="finding_device_location">Finding your location…</string>
     <string name="device_location_permission">Allow location access to center the map on your device.</string>
     <string name="device_location_unavailable">Couldn’t find your location. Try again or choose a point on the map.</string>
-    <string name="enter_coordinates">Enter coordinates</string>
+    <string name="device_location_before_mock">Showing your last real location before the mock session.</string>
+    <string name="device_location_mock_active">Stop mock location to find your real location.</string>
+    <string name="coordinate_empty">—</string>
     <string name="coordinates">Coordinates</string>
     <string name="latitude">Latitude</string>
     <string name="longitude">Longitude</string>
     <string name="latitude_range">Enter a latitude from −90 to 90</string>
     <string name="longitude_range">Enter a longitude from −180 to 180</string>
-    <string name="edit_point">Edit</string>
     <string name="save_point">Select point</string>
     <string name="cancel">Cancel</string>
     <string name="start">Start mock location</string>
@@ -56,6 +54,7 @@
     <string name="updates_checking">Checking GitHub Releases…</string>
     <string name="updates_current">You have the latest version.</string>
     <string name="updates_available">Version %1$s is available</string>
+    <string name="updates_hide_notice">Hide update notice</string>
     <string name="updates_download">Download update</string>
     <string name="updates_downloading">Downloading · %1$d%%</string>
     <string name="updates_ready">Version %1$s is ready to install.</string>
