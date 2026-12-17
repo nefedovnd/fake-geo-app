@@ -4,14 +4,17 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,12 +67,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val preferences by lazy { getSharedPreferences("point", MODE_PRIVATE) }
+    private val updates by viewModels<AppUpdates>()
     private var allowed by mutableStateOf(false)
     private var point by mutableStateOf(GeoPoint.Initial)
+    private var minutes by mutableIntStateOf(0)
+    private val installSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val ready = updates.state.value as? AppUpdate.Ready
+        if (ready != null && packageManager.canRequestPackageInstalls()) installUpdate(ready)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,14 +92,24 @@ class MainActivity : ComponentActivity() {
         if (savedLatitude != null && savedLongitude != null) {
             GeoPoint.checked(savedLatitude, savedLongitude)?.let { point = it }
         }
+        minutes = preferences.getInt("mock_minutes", 0).coerceIn(0, MaxMockMinutes)
+        updates.check()
         setContent {
-            val status by MockLocationService.status.collectAsStateWithLifecycle()
+            val session by MockLocationService.session.collectAsStateWithLifecycle()
+            val update by updates.state.collectAsStateWithLifecycle()
+            var askInstallPermission by rememberSaveable { mutableStateOf(false) }
             val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-                MockLocationService.start(this, point)
+                MockLocationService.start(this, point, minutes)
             }
             GeoTheme {
                 GeoScreen(
-                    point = point, status = status, allowed = allowed,
+                    point = point, session = session, allowed = allowed,
+                    minutes = minutes, changeMinutes = ::selectDuration,
+                    version = updates.installedVersion, update = update,
+                    checkUpdate = { updates.check(manual = true) }, downloadUpdate = updates::download,
+                    installUpdate = { ready ->
+                        if (packageManager.canRequestPackageInstalls()) installUpdate(ready) else askInstallPermission = true
+                    },
                     select = ::selectPoint,
                     start = {
                         if (Build.VERSION.SDK_INT >= 33 &&
@@ -96,13 +119,29 @@ class MainActivity : ComponentActivity() {
                             preferences.edit { putBoolean("notification_prompted", true) }
                             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else {
-                            MockLocationService.start(this, point)
+                            MockLocationService.start(this, point, minutes)
                         }
                     },
                     stop = { MockLocationService.stop(this) },
                     openSetup = ::openSetup,
                     openLocation = { openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS) },
                 )
+                if (askInstallPermission) {
+                    AlertDialog(
+                        onDismissRequest = { askInstallPermission = false },
+                        title = { Text(stringResource(R.string.updates_install)) },
+                        text = { Text(stringResource(R.string.updates_install_permission)) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                askInstallPermission = false
+                                openInstallSettings()
+                            }) { Text(stringResource(R.string.updates_allow_install)) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { askInstallPermission = false }) { Text(stringResource(R.string.cancel)) }
+                        },
+                    )
+                }
             }
         }
     }
@@ -118,6 +157,46 @@ class MainActivity : ComponentActivity() {
             putString("latitude", point.latitude.toString())
             putString("longitude", point.longitude.toString())
         }
+    }
+
+    private fun selectDuration(newMinutes: Int) {
+        minutes = newMinutes
+        preferences.edit { putInt("mock_minutes", newMinutes) }
+    }
+
+    private fun openInstallSettings() {
+        try {
+            installSettings.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null)))
+        } catch (_: ActivityNotFoundException) {
+            showInstallerError()
+        }
+    }
+
+    private fun installUpdate(ready: AppUpdate.Ready) {
+        if (!ready.apk.isFile) {
+            updates.download(ready.release)
+            return
+        }
+        lifecycleScope.launch {
+            val sessions = MockLocationService.session
+            if (sessions.first { it.status != MockStatus.STARTING }.status == MockStatus.ACTIVE) {
+                MockLocationService.stop(this@MainActivity)
+            }
+            sessions.first { !it.status.locksPoint }
+            try {
+                val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.updates", ready.apk)
+                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            } catch (_: ActivityNotFoundException) {
+                showInstallerError()
+            } catch (_: SecurityException) {
+                showInstallerError()
+            }
+        }
+    }
+
+    private fun showInstallerError() {
+        Toast.makeText(this, R.string.updates_install_failed, Toast.LENGTH_LONG).show()
     }
 
     private fun openSetup() {
@@ -137,8 +216,15 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun GeoScreen(
     point: GeoPoint,
-    status: MockStatus,
+    session: MockSession,
     allowed: Boolean,
+    minutes: Int,
+    changeMinutes: (Int) -> Unit,
+    version: String,
+    update: AppUpdate,
+    checkUpdate: () -> Unit,
+    downloadUpdate: (AppRelease) -> Unit,
+    installUpdate: (AppUpdate.Ready) -> Unit,
     select: (GeoPoint) -> Unit,
     start: () -> Unit,
     stop: () -> Unit,
@@ -146,8 +232,12 @@ private fun GeoScreen(
     openLocation: () -> Unit,
 ) {
     var showEditor by rememberSaveable { mutableStateOf(false) }
+    var showTimer by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var showSetup by rememberSaveable { mutableStateOf(false) }
+    var showUpdates by rememberSaveable { mutableStateOf(false) }
     var focusRequest by rememberSaveable { mutableIntStateOf(0) }
+    val status = session.status
     val active = status == MockStatus.ACTIVE
     val transient = status == MockStatus.STARTING || status == MockStatus.STOPPING
     val needsSetup = !allowed && !status.locksPoint
@@ -168,7 +258,7 @@ private fun GeoScreen(
     Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { insets ->
         Box(Modifier.fillMaxWidth().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 600.dp).fillMaxWidth()) {
-                Header { showSetup = true }
+                Header { showSettings = true }
                 Column(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -188,6 +278,17 @@ private fun GeoScreen(
                         }
                     }
                     PointCard(point, active, !status.locksPoint) { showEditor = true }
+                    TimerRow(minutes, session) { showTimer = true }
+                    val available = when (update) {
+                        is AppUpdate.Available -> update.release.version
+                        is AppUpdate.Ready -> update.release.version
+                        else -> null
+                    }
+                    available?.let { newVersion ->
+                        TextButton(onClick = { showUpdates = true }) {
+                            Text(stringResource(R.string.updates_available, newVersion.toString()))
+                        }
+                    }
                     val notice = when {
                         locationOff -> R.string.enable_location
                         status == MockStatus.STOP_FAILED -> R.string.stop_failed
@@ -236,6 +337,34 @@ private fun GeoScreen(
             showEditor = false
         }
     }
+    if (showTimer && !status.locksPoint) {
+        TimerDialog(minutes, close = { showTimer = false }) {
+            changeMinutes(it)
+            showTimer = false
+        }
+    }
+    if (showSettings) {
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            title = { Text(stringResource(R.string.settings)) },
+            text = {
+                Column {
+                    TextButton(onClick = {
+                        showSettings = false
+                        showSetup = true
+                    }) { Text(stringResource(R.string.setup_title)) }
+                    TextButton(onClick = {
+                        showSettings = false
+                        showUpdates = true
+                    }) { Text(stringResource(R.string.updates_title)) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSettings = false }) { Text(stringResource(R.string.close)) } },
+        )
+    }
+    if (showUpdates) {
+        UpdateDialog(version, update, status.locksPoint, close = { showUpdates = false }, checkUpdate, downloadUpdate, installUpdate)
+    }
     if (showSetup) {
         AlertDialog(
             onDismissRequest = { showSetup = false },
@@ -254,7 +383,7 @@ private fun GeoScreen(
 }
 
 @Composable
-private fun Header(openSetup: () -> Unit) {
+private fun Header(openSettings: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -267,8 +396,8 @@ private fun Header(openSetup: () -> Unit) {
         }
         Text(stringResource(R.string.app_name), Modifier.weight(1f),
             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        IconButton(onClick = openSetup) {
-            Icon(Icons.Default.Settings, stringResource(R.string.setup_title), tint = MaterialTheme.colorScheme.primary)
+        IconButton(onClick = openSettings) {
+            Icon(Icons.Default.Settings, stringResource(R.string.settings), tint = MaterialTheme.colorScheme.primary)
         }
     }
 }
