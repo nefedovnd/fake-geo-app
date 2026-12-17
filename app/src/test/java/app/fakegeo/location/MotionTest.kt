@@ -1,5 +1,6 @@
 package app.fakegeo.location
 
+import androidx.compose.ui.geometry.Offset
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.abs
@@ -62,7 +63,7 @@ class MotionTest {
         assertNull(settings.plan(null, waypoints))
         assertTrue(settings.preview(null, waypoints, null).route.isEmpty())
         assertEquals(geometry, settings.preview(null, waypoints, geometry).route)
-        val plan = settings.plan(null, waypoints, geometry) as MotionPlan.Route
+        val plan = settings.plan(null, waypoints, RoadPath(geometry, intArrayOf(2))) as MotionPlan.Route
         assertEquals(waypoints, plan.waypoints)
         val playback = MotionPlayback(plan)
         assertEquals(30_000.0, playback.durationMillis!!.toDouble(), 1.0)
@@ -79,5 +80,23 @@ class MotionTest {
         assertEquals(53.0, bounds.north, 1e-8)
         assertEquals(179.1, bounds.west, 1e-8)
         assertEquals(180.3, bounds.east, 1e-8)
+    }
+
+    @Test
+    fun draggingTheBentSecondLegInsertsBeforeItsDestination() {
+        val start = GeoPoint(0.0, 0.0)
+        val via = GeoPoint(0.0, 2.0)
+        val bend = GeoPoint(1.0, 2.0)
+        val end = GeoPoint(1.0, 4.0)
+        val points = listOf(start, via, end)
+        val path = RoadPath(listOf(start, via, bend, end), intArrayOf(1, 3))
+        val newVia = GeoPoint(0.5, 2.5)
+        val project = { point: GeoPoint -> Offset(point.longitude.toFloat() * 100, point.latitude.toFloat() * 100) }
+
+        val onBend = path.editAt(points, Offset(198f, 50f), 12f, project)!!
+        assertEquals(listOf(start, via, newVia, end), onBend.applyTo(points, newVia))
+        val onMarker = path.editAt(points, Offset(200f, 3f), 12f, project)!!
+        assertEquals(listOf(start, newVia, end), onMarker.applyTo(points, newVia))
+        assertNull(path.editAt(points, Offset(100f, 70f), 12f, project))
     }
 }

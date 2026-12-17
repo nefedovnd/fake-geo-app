@@ -104,7 +104,7 @@ internal fun MotionDialog(settings: MotionSettings, close: () -> Unit, save: (Mo
 }
 
 @Composable
-internal fun RouteEditor(points: List<GeoPoint>, line: List<GeoPoint>?, undo: () -> Unit, clear: () -> Unit) {
+internal fun RouteEditor(points: List<GeoPoint>, line: List<GeoPoint>?, undoDrag: Boolean, undo: () -> Unit, clear: () -> Unit) {
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     val summary = when {
         points.isEmpty() -> stringResource(R.string.motion_route_hint)
@@ -125,7 +125,7 @@ internal fun RouteEditor(points: List<GeoPoint>, line: List<GeoPoint>?, undo: ()
         Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (points.isNotEmpty()) {
-            TextButton(onClick = undo) { Text(stringResource(R.string.motion_undo)) }
+            TextButton(onClick = undo) { Text(stringResource(if (undoDrag) R.string.route_undo_drag else R.string.motion_undo)) }
         }
         if (points.size > 1) {
             IconButton(onClick = { confirmClear = true }) {

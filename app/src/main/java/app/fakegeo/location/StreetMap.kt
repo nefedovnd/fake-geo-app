@@ -3,11 +3,15 @@ package app.fakegeo.location
 import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.PointF
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.ViewConfiguration
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -103,6 +109,8 @@ internal fun MapPanel(
     changeMap: (Boolean) -> Unit,
     onPoint: (GeoPoint) -> Unit,
     locate: () -> Unit,
+    roadPath: RoadPath?,
+    editRoad: (RoadEdit, GeoPoint) -> Unit,
     locating: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -119,9 +127,10 @@ internal fun MapPanel(
     Box(modifier) {
         if (showStreets) {
             StreetMap(
-                point, devicePoint, active, pointEditable, focus, preview, roadBounds, dark, camera,
+                point, devicePoint, active, pointEditable, focus, preview, roadBounds, roadPath, dark, camera,
                 onCamera = { camera = it },
                 onPoint = onPoint,
+                editRoad = editRoad,
                 onOffline = { changeMap(false) },
                 onFailure = { failed = true },
                 locate = locate, locating = locating,
@@ -180,10 +189,12 @@ private fun StreetMap(
     focus: MapFocus?,
     preview: MotionPreview,
     roadBounds: RouteBounds?,
+    roadPath: RoadPath?,
     dark: Boolean,
     savedCamera: CameraPosition?,
     onCamera: (CameraPosition) -> Unit,
     onPoint: (GeoPoint) -> Unit,
+    editRoad: (RoadEdit, GeoPoint) -> Unit,
     onOffline: () -> Unit,
     onFailure: () -> Unit,
     locate: () -> Unit,
@@ -193,6 +204,7 @@ private fun StreetMap(
     val context = LocalContext.current
     val fitMargin = with(LocalDensity.current) { 24.dp.roundToPx() }
     val fitControlsPadding = with(LocalDensity.current) { 68.dp.roundToPx() }
+    val routeHitRadius by rememberUpdatedState(with(LocalDensity.current) { 20.dp.toPx() })
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val accent = MaterialTheme.colorScheme.primary
     val markerInk = if (active) MaterialTheme.colorScheme.secondary else accent
@@ -204,6 +216,9 @@ private fun StreetMap(
     val latestFocus by rememberUpdatedState(focus)
     val latestEditable by rememberUpdatedState(pointEditable)
     val latestSelection by rememberUpdatedState(onPoint)
+    val latestRoad by rememberUpdatedState(roadPath)
+    val latestWaypoints by rememberUpdatedState(preview.waypoints)
+    val latestRoadEdit by rememberUpdatedState(editRoad)
     val latestCamera by rememberUpdatedState(onCamera)
     val latestFailure by rememberUpdatedState(onFailure)
     val mapView = remember(context) {
@@ -217,8 +232,11 @@ private fun StreetMap(
     var rendered by remember(mapView) { mutableStateOf(false) }
     var zoom by remember(mapView) { mutableStateOf(savedCamera?.zoom ?: if (point == null) MinStreetZoom else StreetZoom) }
     var handledFocus by remember(mapView) { mutableStateOf(focus) }
+    var roadDrag by remember(mapView) { mutableStateOf<RoadDrag?>(null) }
 
     DisposableEffect(mapView, lifecycle) {
+        var downTime = 0L
+        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
         val fail = MapView.OnDidFailLoadingMapListener { latestFailure() }
         val idle = MapView.OnDidBecomeIdleListener { rendered = true }
         mapView.addOnDidFailLoadingMapListener(fail)
@@ -245,14 +263,50 @@ private fun StreetMap(
                     selected != null
                 }
             }
+            ready.addOnMapLongClickListener { position ->
+                val road = latestRoad ?: return@addOnMapLongClickListener false
+                if (!latestEditable) return@addOnMapLongClickListener false
+                val start = ready.projection.toScreenLocation(position).asOffset()
+                val edit = road.editAt(latestWaypoints, start, routeHitRadius) { point ->
+                    ready.projection.toScreenLocation(point.asLatLng()).asOffset()
+                } ?: return@addOnMapLongClickListener false
+                roadDrag = RoadDrag(road, edit, start, start)
+                val cancel = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, start.x, start.y, 0)
+                try {
+                    mapView.onTouchEvent(cancel)
+                } finally {
+                    cancel.recycle()
+                }
+                true
+            }
             map = ready
         }
         mapView.setOnTouchListener { view, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> view.parent?.requestDisallowInterceptTouchEvent(true)
-                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> view.parent?.requestDisallowInterceptTouchEvent(false)
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                downTime = event.downTime
+                roadDrag = null
+                view.parent?.requestDisallowInterceptTouchEvent(true)
             }
-            false
+            val drag = roadDrag
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> if (drag?.position != null) roadDrag = drag.copy(position = Offset(event.x, event.y))
+                MotionEvent.ACTION_POINTER_DOWN -> if (drag != null) roadDrag = drag.copy(position = null)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    roadDrag = null
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
+                    val drop = Offset(event.x, event.y)
+                    if (event.actionMasked == MotionEvent.ACTION_UP && drag?.position != null && latestEditable &&
+                        drag.road === latestRoad && (drop - drag.start).getDistanceSquared() >= touchSlop * touchSlop &&
+                        drop.x in 0f..view.width.toFloat() && drop.y in 0f..view.height.toFloat()
+                    ) {
+                        map?.projection?.fromScreenLocation(PointF(drop.x, drop.y))?.let { point ->
+                            GeoPoint.checked(point.latitude, wrapLongitude(point.longitude))?.rounded()
+                                ?.let { latestRoadEdit(drag.edit, it) }
+                        }
+                    }
+                }
+            }
+            drag != null
         }
         val removeLifecycle = connectMapLifecycle(mapView, lifecycle, context.applicationContext)
         onDispose {
@@ -325,6 +379,15 @@ private fun StreetMap(
             factory = { mapView },
             modifier = Modifier.fillMaxSize().semantics { contentDescription = mapDescription },
         )
+        val drag = roadDrag
+        if (drag?.position != null) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawLine(accent, drag.start, drag.position, strokeWidth = 2.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())))
+                drawCircle(markerOutline, 11.dp.toPx(), drag.position)
+                drawCircle(accent, 8.dp.toPx(), drag.position)
+            }
+        }
         MapModeButton(R.string.map_show_offline, onOffline, Modifier.align(Alignment.TopStart).padding(10.dp))
         if (style != null && roadBounds != null) {
             MapModeButton(R.string.route_fit, onClick = {
@@ -353,6 +416,10 @@ private fun StreetMap(
         )
     }
 }
+
+private data class RoadDrag(val road: RoadPath, val edit: RoadEdit, val start: Offset, val position: Offset?)
+
+private fun PointF.asOffset() = Offset(x, y)
 
 private fun connectMapLifecycle(view: MapView, lifecycle: Lifecycle, application: Context): () -> Unit {
     var started = false

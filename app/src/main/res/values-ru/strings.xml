@@ -60,6 +60,8 @@
     <string name="route_roads">По дорогам</string>
     <string name="route_roads_hint">Маршрут строится автоматически. Выбранные точки отправляются в сервис OSRM.</string>
     <string name="route_fit">Весь маршрут</string>
+    <string name="route_drag_hint">На карте улиц зажмите линию и перетащите её на другую дорогу.</string>
+    <string name="route_undo_drag">Отменить правку</string>
     <string name="route_building">Строим маршрут по дорогам…</string>
     <string name="route_retry">Повторить</string>
     <string name="route_no_roads">Маршрут не найден. Попробуйте выбрать точки ближе к автомобильной дороге.</string>

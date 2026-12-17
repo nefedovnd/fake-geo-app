@@ -24,7 +24,7 @@ import org.json.JSONObject
 internal sealed interface RoadRoute {
     data object Unbuilt : RoadRoute
     data object Building : RoadRoute
-    data class Ready(val line: List<GeoPoint>) : RoadRoute
+    data class Ready(val path: RoadPath) : RoadRoute
     data class Failed(val message: Int) : RoadRoute
 }
 
@@ -34,12 +34,12 @@ internal class RoadRouting : ViewModel() {
     private var waypoints = emptyList<GeoPoint>()
     private var request: Job? = null
 
-    fun update(points: List<GeoPoint>, activeLine: List<GeoPoint>? = null) {
+    fun update(points: List<GeoPoint>, activePath: RoadPath? = null) {
         if (waypoints == points) return
         request?.cancel()
         waypoints = points
         when {
-            activeLine != null -> state = RoadRoute.Ready(activeLine)
+            activePath != null -> state = RoadRoute.Ready(activePath)
             points.size < 2 -> state = RoadRoute.Unbuilt
             else -> build(points, waitMillis = 1_000L)
         }
@@ -83,7 +83,7 @@ private object RoadService {
         val coordinates = points.joinToString(";") { "${formatCoordinate(it.longitude)},${formatCoordinate(it.latitude)}" }
         val radiuses = points.joinToString(";") { "100" }
         val url = URI("https://routing.openstreetmap.de/routed-car/route/v1/driving/$coordinates" +
-            "?overview=full&geometries=geojson&generate_hints=false&radiuses=$radiuses").toURL()
+            "?overview=false&steps=true&geometries=geojson&generate_hints=false&continue_straight=false&radiuses=$radiuses").toURL()
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 8_000
             readTimeout = 12_000
@@ -110,7 +110,7 @@ private object RoadService {
                 JSONObject(output.toString())
             }
             return when (body.optString("code")) {
-                "Ok" -> readLine(body)
+                "Ok" -> readPath(body, points.size - 1)
                 "NoSegment", "NoRoute" -> RoadRoute.Failed(R.string.route_no_roads)
                 "TooBig" -> RoadRoute.Failed(R.string.route_too_long)
                 else -> RoadRoute.Failed(R.string.route_service_unavailable)
@@ -120,16 +120,26 @@ private object RoadService {
         }
     }
 
-    private fun readLine(body: JSONObject): RoadRoute {
-        val coordinates = body.getJSONArray("routes").getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates")
-        if (coordinates.length() > MaxLinePoints) return RoadRoute.Failed(R.string.route_too_long)
-        val points = ArrayList<GeoPoint>(coordinates.length())
-        for (index in 0 until coordinates.length()) {
-            val position = coordinates.getJSONArray(index)
-            val point = GeoPoint.checked(position.getDouble(1), position.getDouble(0))
-                ?: return RoadRoute.Failed(R.string.route_service_unavailable)
-            points.add(point)
+    private fun readPath(body: JSONObject, legCount: Int): RoadRoute {
+        val legs = body.getJSONArray("routes").getJSONObject(0).getJSONArray("legs")
+        if (legs.length() != legCount) return RoadRoute.Failed(R.string.route_service_unavailable)
+        val points = ArrayList<GeoPoint>()
+        val legEnds = IntArray(legCount)
+        for (legIndex in legEnds.indices) {
+            val steps = legs.getJSONObject(legIndex).getJSONArray("steps")
+            for (stepIndex in 0 until steps.length()) {
+                val coordinates = steps.getJSONObject(stepIndex).getJSONObject("geometry").getJSONArray("coordinates")
+                for (index in 0 until coordinates.length()) {
+                    val position = coordinates.getJSONArray(index)
+                    val point = GeoPoint.checked(position.getDouble(1), position.getDouble(0))
+                        ?: return RoadRoute.Failed(R.string.route_service_unavailable)
+                    if (points.lastOrNull() != point) points.add(point)
+                }
+                if (points.size > MaxLinePoints) return RoadRoute.Failed(R.string.route_too_long)
+            }
+            if (points.isEmpty()) return RoadRoute.Failed(R.string.route_service_unavailable)
+            legEnds[legIndex] = points.lastIndex
         }
-        return if (routeMeters(points) > .25) RoadRoute.Ready(points) else RoadRoute.Failed(R.string.route_no_roads)
+        return if (routeMeters(points) > .25) RoadRoute.Ready(RoadPath(points, legEnds)) else RoadRoute.Failed(R.string.route_no_roads)
     }
 }

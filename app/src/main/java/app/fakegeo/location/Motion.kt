@@ -39,18 +39,19 @@ internal sealed interface MotionPlan {
         val speedKmh: Double,
         val waypoints: List<GeoPoint> = points,
         val kind: RouteKind = RouteKind.DIRECT,
+        val roadPath: RoadPath? = null,
     ) : MotionPlan {
         override val start get() = points.first()
     }
 }
 
-internal fun MotionSettings.plan(point: GeoPoint?, waypoints: List<GeoPoint>, roadLine: List<GeoPoint>? = null): MotionPlan? = when (mode) {
+internal fun MotionSettings.plan(point: GeoPoint?, waypoints: List<GeoPoint>, roadPath: RoadPath? = null): MotionPlan? = when (mode) {
     MotionMode.FIXED -> point?.let { MotionPlan.Fixed(it) }
     MotionMode.RADIUS -> point?.let { MotionPlan.Radius(it, radius, speed) }
     MotionMode.ROUTE -> {
-        val line = if (routeKind == RouteKind.ROADS) roadLine else waypoints
+        val line = if (routeKind == RouteKind.ROADS) roadPath?.line else waypoints
         line?.takeIf { waypoints.size >= 2 && it.size >= 2 && routeMeters(it) > .25 }
-            ?.let { MotionPlan.Route(it, speed, waypoints, routeKind) }
+            ?.let { MotionPlan.Route(it, speed, waypoints, routeKind, roadPath?.takeIf { routeKind == RouteKind.ROADS }) }
     }
 }
 
