@@ -1,11 +1,20 @@
 package app.fakegeo.location
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+
+internal enum class ThemeMode(val label: Int) {
+    SYSTEM(R.string.theme_system), LIGHT(R.string.theme_light), DARK(R.string.theme_dark);
+
+    fun usesDarkColors(systemIsDark: Boolean): Boolean = when (this) {
+        SYSTEM -> systemIsDark
+        LIGHT -> false
+        DARK -> true
+    }
+}
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF5C408E), onPrimary = Color.White,
@@ -32,6 +41,6 @@ private val DarkColors = darkColorScheme(
 )
 
 @Composable
-internal fun GeoTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors, content = content)
+internal fun GeoTheme(dark: Boolean, content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, content = content)
 }

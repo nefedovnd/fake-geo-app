@@ -16,6 +16,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.first
@@ -79,6 +82,8 @@ class MainActivity : ComponentActivity() {
     private var allowed by mutableStateOf(false)
     private var point by mutableStateOf(GeoPoint.Initial)
     private var minutes by mutableIntStateOf(0)
+    private var themeMode by mutableStateOf(ThemeMode.SYSTEM)
+    private var preferStreetMap by mutableStateOf(true)
     private val installSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val ready = updates.state.value as? AppUpdate.Ready
         if (ready != null && packageManager.canRequestPackageInstalls()) installUpdate(ready)
@@ -93,6 +98,9 @@ class MainActivity : ComponentActivity() {
             GeoPoint.checked(savedLatitude, savedLongitude)?.let { point = it }
         }
         minutes = preferences.getInt("mock_minutes", 0).coerceIn(0, MaxMockMinutes)
+        val savedTheme = preferences.getString("theme_mode", null)
+        themeMode = ThemeMode.entries.firstOrNull { it.name == savedTheme } ?: ThemeMode.SYSTEM
+        preferStreetMap = preferences.getBoolean("street_map", true)
         updates.check()
         setContent {
             val session by MockLocationService.session.collectAsStateWithLifecycle()
@@ -101,10 +109,19 @@ class MainActivity : ComponentActivity() {
             val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
                 MockLocationService.start(this, point, minutes)
             }
-            GeoTheme {
+            val dark = themeMode.usesDarkColors(isSystemInDarkTheme())
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            GeoTheme(dark) {
                 GeoScreen(
                     point = point, session = session, allowed = allowed,
                     minutes = minutes, changeMinutes = ::selectDuration,
+                    themeMode = themeMode, dark = dark, changeTheme = ::selectTheme,
+                    preferStreetMap = preferStreetMap, changeMap = ::selectMap,
                     version = updates.installedVersion, update = update,
                     checkUpdate = { updates.check(manual = true) }, downloadUpdate = updates::download,
                     installUpdate = { ready ->
@@ -164,6 +181,16 @@ class MainActivity : ComponentActivity() {
         preferences.edit { putInt("mock_minutes", newMinutes) }
     }
 
+    private fun selectTheme(theme: ThemeMode) {
+        themeMode = theme
+        preferences.edit { putString("theme_mode", theme.name) }
+    }
+
+    private fun selectMap(useStreets: Boolean) {
+        preferStreetMap = useStreets
+        preferences.edit { putBoolean("street_map", useStreets) }
+    }
+
     private fun openInstallSettings() {
         try {
             installSettings.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null)))
@@ -220,6 +247,11 @@ private fun GeoScreen(
     allowed: Boolean,
     minutes: Int,
     changeMinutes: (Int) -> Unit,
+    themeMode: ThemeMode,
+    dark: Boolean,
+    changeTheme: (ThemeMode) -> Unit,
+    preferStreetMap: Boolean,
+    changeMap: (Boolean) -> Unit,
     version: String,
     update: AppUpdate,
     checkUpdate: () -> Unit,
@@ -234,6 +266,7 @@ private fun GeoScreen(
     var showEditor by rememberSaveable { mutableStateOf(false) }
     var showTimer by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showTheme by rememberSaveable { mutableStateOf(false) }
     var showSetup by rememberSaveable { mutableStateOf(false) }
     var showUpdates by rememberSaveable { mutableStateOf(false) }
     var focusRequest by rememberSaveable { mutableIntStateOf(0) }
@@ -270,8 +303,8 @@ private fun GeoScreen(
                             style = MaterialTheme.typography.bodyMedium)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        WorldMap(point, active, !status.locksPoint, focusRequest, select,
-                            Modifier.fillMaxWidth().height(246.dp))
+                        MapPanel(point, active, !status.locksPoint, focusRequest, dark, preferStreetMap, changeMap, select,
+                            Modifier.fillMaxWidth().height(310.dp))
                         if (!status.locksPoint) {
                             Text(stringResource(R.string.map_help), Modifier.padding(horizontal = 5.dp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -351,6 +384,16 @@ private fun GeoScreen(
                 Column {
                     TextButton(onClick = {
                         showSettings = false
+                        showTheme = true
+                    }) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(stringResource(R.string.theme_title))
+                            Text(stringResource(themeMode.label), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    TextButton(onClick = {
+                        showSettings = false
                         showSetup = true
                     }) { Text(stringResource(R.string.setup_title)) }
                     TextButton(onClick = {
@@ -361,6 +404,9 @@ private fun GeoScreen(
             },
             confirmButton = { TextButton(onClick = { showSettings = false }) { Text(stringResource(R.string.close)) } },
         )
+    }
+    if (showTheme) {
+        ThemeDialog(themeMode, choose = changeTheme, close = { showTheme = false })
     }
     if (showUpdates) {
         UpdateDialog(version, update, status.locksPoint, close = { showUpdates = false }, checkUpdate, downloadUpdate, installUpdate)

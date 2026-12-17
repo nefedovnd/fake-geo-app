@@ -61,4 +61,15 @@
     <string name="updates_install_permission">Allow Fake Geo to install updates in Android settings, then confirm the installation.</string>
     <string name="updates_allow_install">Open installation settings</string>
     <string name="close">Close</string>
+    <string name="theme_title">Appearance</string>
+    <string name="theme_system">Follow system</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="map_detailed">Detailed street map</string>
+    <string name="map_show_streets">Street map</string>
+    <string name="map_show_offline">Offline map</string>
+    <string name="map_retry">Retry street map</string>
+    <string name="map_loading">Loading streets…</string>
+    <string name="map_data">Map data</string>
+    <string name="map_copyright" translatable="false">© OpenStreetMap · OpenFreeMap · © OpenMapTiles</string>
 </resources>

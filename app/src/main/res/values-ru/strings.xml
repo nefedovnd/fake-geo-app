@@ -60,4 +60,14 @@
     <string name="updates_install_permission">Разрешите Fake Geo установку обновлений в настройках Android, затем подтвердите установку.</string>
     <string name="updates_allow_install">Открыть настройки установки</string>
     <string name="close">Закрыть</string>
+    <string name="theme_title">Тема оформления</string>
+    <string name="theme_system">Как в системе</string>
+    <string name="theme_light">Светлая</string>
+    <string name="theme_dark">Тёмная</string>
+    <string name="map_detailed">Подробная карта улиц</string>
+    <string name="map_show_streets">Карта улиц</string>
+    <string name="map_show_offline">Офлайн-карта</string>
+    <string name="map_retry">Загрузить карту улиц</string>
+    <string name="map_loading">Загружаем улицы…</string>
+    <string name="map_data">Данные карты</string>
 </resources>

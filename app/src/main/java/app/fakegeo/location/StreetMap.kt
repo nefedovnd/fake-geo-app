@@ -1,0 +1,378 @@
+package app.fakegeo.location
+
+import android.content.ComponentCallbacks
+import android.content.Context
+import android.content.res.Configuration
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Handler
+import android.os.Looper
+import android.view.MotionEvent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Point
+import kotlin.math.abs
+
+private const val MercatorLatitude = 85.05112878
+private const val StreetZoom = 15.5
+private const val MinStreetZoom = 1.0
+private const val MaxStreetZoom = 20.0
+private const val LightStyle = "https://tiles.openfreemap.org/styles/bright"
+private const val DarkStyle = "https://tiles.openfreemap.org/styles/dark"
+private const val SelectedSource = "fake-geo-selected-point"
+private const val MarkerHalo = "fake-geo-marker-halo"
+private const val MarkerCenter = "fake-geo-marker-center"
+
+@Composable
+internal fun MapPanel(
+    point: GeoPoint,
+    active: Boolean,
+    pointEditable: Boolean,
+    focusRequest: Int,
+    dark: Boolean,
+    preferStreetMap: Boolean,
+    changeMap: (Boolean) -> Unit,
+    onPoint: (GeoPoint) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val online = rememberNetworkAvailable()
+    val supportsStreetMap = online && abs(point.latitude) <= MercatorLatitude
+    var failed by remember(online, dark) { mutableStateOf(false) }
+    var camera by rememberSaveable { mutableStateOf<CameraPosition?>(null) }
+    val showStreets = preferStreetMap && supportsStreetMap && !failed
+    LaunchedEffect(focusRequest) {
+        if (!showStreets && focusRequest > 0) camera = null
+    }
+
+    Box(modifier) {
+        if (showStreets) {
+            StreetMap(
+                point, active, pointEditable, focusRequest, dark, camera,
+                onCamera = { camera = it },
+                onPoint = onPoint,
+                onOffline = { changeMap(false) },
+                onFailure = { failed = true },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            WorldMap(point, active, pointEditable, focusRequest, dark, onPoint = {
+                camera = null
+                onPoint(it)
+            }, modifier = Modifier.fillMaxSize())
+            if (supportsStreetMap) {
+                MapModeButton(
+                    label = if (failed) R.string.map_retry else R.string.map_show_streets,
+                    onClick = {
+                        failed = false
+                        changeMap(true)
+                    },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberNetworkAvailable(): Boolean {
+    val context = LocalContext.current.applicationContext
+    val connectivity = remember(context) { context.getSystemService(ConnectivityManager::class.java) }
+    var available by remember(connectivity) { mutableStateOf(connectivity.activeNetwork != null) }
+    DisposableEffect(connectivity) {
+        var current = connectivity.activeNetwork
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                current = network
+                available = true
+            }
+            override fun onLost(network: Network) {
+                if (current == network) {
+                    current = null
+                    available = false
+                }
+            }
+        }
+        connectivity.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
+        onDispose { connectivity.unregisterNetworkCallback(callback) }
+    }
+    return available
+}
+
+@Composable
+private fun StreetMap(
+    point: GeoPoint,
+    active: Boolean,
+    pointEditable: Boolean,
+    focusRequest: Int,
+    dark: Boolean,
+    savedCamera: CameraPosition?,
+    onCamera: (CameraPosition) -> Unit,
+    onPoint: (GeoPoint) -> Unit,
+    onOffline: () -> Unit,
+    onFailure: () -> Unit,
+    modifier: Modifier,
+) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val markerInk = if (active) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+    val markerOutline = MaterialTheme.colorScheme.surface
+    val styleUrl = if (dark) DarkStyle else LightStyle
+    val mapDescription = stringResource(R.string.map_detailed)
+    val latestPoint by rememberUpdatedState(point)
+    val latestEditable by rememberUpdatedState(pointEditable)
+    val latestSelection by rememberUpdatedState(onPoint)
+    val latestCamera by rememberUpdatedState(onCamera)
+    val latestFailure by rememberUpdatedState(onFailure)
+    val mapView = remember(context) {
+        MapLibre.getInstance(context)
+        val options = MapLibreMapOptions.createFromAttributes(context)
+            .textureMode(true).logoEnabled(false).attributionEnabled(false).compassEnabled(false)
+        MapView(context, options).apply { onCreate(null) }
+    }
+    var map by remember(mapView) { mutableStateOf<MapLibreMap?>(null) }
+    var style by remember(mapView, styleUrl) { mutableStateOf<Style?>(null) }
+    var zoom by remember(mapView) { mutableStateOf(savedCamera?.zoom ?: StreetZoom) }
+    var handledFocus by remember(mapView) { mutableIntStateOf(focusRequest) }
+
+    DisposableEffect(mapView, lifecycle) {
+        val fail = MapView.OnDidFailLoadingMapListener { latestFailure() }
+        mapView.addOnDidFailLoadingMapListener(fail)
+        mapView.getMapAsync { ready ->
+            ready.setMinZoomPreference(MinStreetZoom)
+            ready.setMaxZoomPreference(MaxStreetZoom)
+            ready.uiSettings.isRotateGesturesEnabled = false
+            ready.uiSettings.isTiltGesturesEnabled = false
+            ready.cameraPosition = savedCamera ?: CameraPosition.Builder().target(latestPoint.asLatLng()).zoom(StreetZoom).build()
+            ready.addOnCameraIdleListener {
+                zoom = ready.cameraPosition.zoom
+                latestCamera(ready.cameraPosition)
+            }
+            ready.addOnMapClickListener { position ->
+                if (!latestEditable) false else {
+                    val selected = GeoPoint.checked(position.latitude, wrapLongitude(position.longitude))
+                    selected?.rounded()?.let(latestSelection)
+                    selected != null
+                }
+            }
+            map = ready
+        }
+        mapView.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> view.parent?.requestDisallowInterceptTouchEvent(true)
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> view.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            false
+        }
+        val removeLifecycle = connectMapLifecycle(mapView, lifecycle, context.applicationContext)
+        onDispose {
+            mapView.removeOnDidFailLoadingMapListener(fail)
+            removeLifecycle()
+        }
+    }
+
+    LaunchedEffect(map, styleUrl) {
+        map?.setStyle(Style.Builder().fromUri(styleUrl)) { ready ->
+            ready.addAddressLabels(dark)
+            ready.addSource(GeoJsonSource(SelectedSource, latestPoint.asPoint()))
+            ready.addLayer(CircleLayer(MarkerHalo, SelectedSource).withProperties(
+                PropertyFactory.circleRadius(16f), PropertyFactory.circleOpacity(.22f),
+            ))
+            ready.addLayer(CircleLayer(MarkerCenter, SelectedSource).withProperties(
+                PropertyFactory.circleRadius(7f), PropertyFactory.circleStrokeWidth(2.5f),
+            ))
+            style = ready
+        }
+    }
+    LaunchedEffect(styleUrl, style) {
+        if (style == null) {
+            delay(18_000L)
+            latestFailure()
+        }
+    }
+    LaunchedEffect(style, point, markerInk, markerOutline) {
+        val ready = style ?: return@LaunchedEffect
+        ready.getSourceAs<GeoJsonSource>(SelectedSource)?.setGeoJson(point.asPoint())
+        ready.getLayerAs<CircleLayer>(MarkerHalo)?.setProperties(PropertyFactory.circleColor(markerInk.toArgb()))
+        ready.getLayerAs<CircleLayer>(MarkerCenter)?.setProperties(
+            PropertyFactory.circleColor(markerInk.toArgb()), PropertyFactory.circleStrokeColor(markerOutline.toArgb()),
+        )
+    }
+    LaunchedEffect(map, focusRequest) {
+        val ready = map ?: return@LaunchedEffect
+        if (focusRequest != handledFocus) {
+            handledFocus = focusRequest
+            ready.focusPoint(latestPoint)
+        }
+    }
+
+    Box(modifier.clip(RoundedCornerShape(32.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+        AndroidView(
+            factory = { mapView },
+            modifier = Modifier.fillMaxSize().semantics { contentDescription = mapDescription },
+        )
+        MapModeButton(R.string.map_show_offline, onOffline, Modifier.align(Alignment.TopStart).padding(10.dp))
+        if (style == null) {
+            Surface(shape = RoundedCornerShape(16.dp), modifier = Modifier.align(Alignment.Center)) {
+                Text(stringResource(R.string.map_loading), Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            }
+        } else {
+            MapAttribution(Modifier.align(Alignment.BottomStart).padding(start = 9.dp, end = 66.dp, bottom = 9.dp))
+        }
+        MapControls(
+            zoomIn = { map?.animateCamera(CameraUpdateFactory.zoomIn(), 200) },
+            zoomOut = { map?.animateCamera(CameraUpdateFactory.zoomOut(), 200) },
+            center = { map?.focusPoint(point) },
+            canZoomIn = zoom < MaxStreetZoom,
+            canZoomOut = zoom > MinStreetZoom,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+        )
+    }
+}
+
+private fun connectMapLifecycle(view: MapView, lifecycle: Lifecycle, application: Context): () -> Unit {
+    var started = false
+    var resumed = false
+    val observer = LifecycleEventObserver { _, event ->
+        when (event) {
+            Lifecycle.Event.ON_START -> {
+                view.onStart()
+                started = true
+            }
+            Lifecycle.Event.ON_RESUME -> {
+                view.onResume()
+                resumed = true
+            }
+            Lifecycle.Event.ON_PAUSE -> {
+                view.onPause()
+                resumed = false
+            }
+            Lifecycle.Event.ON_STOP -> {
+                view.onStop()
+                started = false
+            }
+            else -> Unit
+        }
+    }
+    val callbacks = object : ComponentCallbacks {
+        override fun onConfigurationChanged(newConfig: Configuration) = Unit
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun onLowMemory() = view.onLowMemory()
+    }
+    lifecycle.addObserver(observer)
+    application.registerComponentCallbacks(callbacks)
+    return {
+        lifecycle.removeObserver(observer)
+        application.unregisterComponentCallbacks(callbacks)
+        if (resumed) view.onPause()
+        if (started) view.onStop()
+        view.onDestroy()
+    }
+}
+
+private fun MapLibreMap.focusPoint(point: GeoPoint) {
+    animateCamera(CameraUpdateFactory.newLatLngZoom(point.asLatLng(), cameraPosition.zoom.coerceAtLeast(StreetZoom)), 250)
+}
+
+private fun GeoPoint.asLatLng() = LatLng(latitude, longitude)
+private fun GeoPoint.asPoint() = Point.fromLngLat(longitude, latitude)
+
+private fun Style.addAddressLabels(dark: Boolean) {
+    val ink = if (dark) 0xFFE7E0EB.toInt() else 0xFF574780.toInt()
+    val halo = if (dark) 0xFF26242E.toInt() else 0xFFF9F4FC.toInt()
+    addLayer(SymbolLayer("fake-geo-house-numbers", "openmaptiles").withSourceLayer("housenumber")
+        .withProperties(
+            PropertyFactory.textField(Expression.get("housenumber")),
+            PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+            PropertyFactory.textSize(11f),
+            PropertyFactory.textColor(ink),
+            PropertyFactory.textHaloColor(halo),
+            PropertyFactory.textHaloWidth(1f),
+        ).apply { minZoom = 17.2f })
+}
+
+@Composable
+private fun MapModeButton(label: Int, onClick: () -> Unit, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    FilledTonalButton(
+        onClick = onClick, modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.surfaceContainer, contentColor = colors.primary),
+    ) {
+        Text(stringResource(label), style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun MapAttribution(modifier: Modifier) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val links = LocalUriHandler.current
+    Surface(onClick = { open = true }, modifier = modifier, shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = .94f)) {
+        Text(stringResource(R.string.map_copyright), Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(stringResource(R.string.map_data)) },
+            text = {
+                Column {
+                    TextButton(onClick = { links.openUri("https://www.openstreetmap.org/copyright") }) { Text("© OpenStreetMap") }
+                    TextButton(onClick = { links.openUri("https://openfreemap.org/") }) { Text("OpenFreeMap") }
+                    TextButton(onClick = { links.openUri("https://openmaptiles.org/") }) { Text("© OpenMapTiles") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.close)) } },
+        )
+    }
+}

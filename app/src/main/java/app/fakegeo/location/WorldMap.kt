@@ -83,16 +83,13 @@ private val CameraSaver = listSaver<Camera, Double>(
     restore = { Camera(it[0], it[1], it[2].toFloat()) },
 )
 
-private val MapInk = Color(0xFFF9F2FF)
-private val MapLand = Color(0xFFBDA9E8)
-private val MapMint = Color(0xFFBCEED9)
-
 @Composable
 internal fun WorldMap(
     point: GeoPoint,
     active: Boolean,
     pointEditable: Boolean,
     focusRequest: Int,
+    dark: Boolean,
     onPoint: (GeoPoint) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -107,10 +104,13 @@ internal fun WorldMap(
         if (focusRequest > 0) camera = camera.copy(latitude = point.latitude, longitude = point.longitude)
     }
     val mapLabel = stringResource(R.string.map_label)
+    val ink = if (dark) Color(0xFFF9F2FF) else Color(0xFF452F69)
+    val landColor = if (dark) Color(0xFFBDA9E8) else Color(0xFF8066B0)
+    val markerColor = if (active) MaterialTheme.colorScheme.secondary else ink
+    val background = if (dark) listOf(Color(0xFF37245C), Color(0xFF695098)) else
+        listOf(Color(0xFFE9DDFB), Color(0xFFCFC0EE))
 
-    Box(modifier.clip(RoundedCornerShape(32.dp)).background(
-        Brush.linearGradient(listOf(Color(0xFF37245C), Color(0xFF695098)))
-    )) {
+    Box(modifier.clip(RoundedCornerShape(32.dp)).background(Brush.linearGradient(background))) {
         Canvas(
             Modifier.fillMaxSize()
                 .semantics { contentDescription = mapLabel }
@@ -128,7 +128,7 @@ internal fun WorldMap(
             val scale = camera.scale(size.width, size.height)
             val mapTop = center.y + ((camera.latitude - 90) * scale).toFloat()
             val mapBottom = center.y + ((camera.latitude + 90) * scale).toFloat()
-            val grid = MapInk.copy(alpha = .14f)
+            val grid = ink.copy(alpha = .16f)
             val gridStep = when {
                 camera.zoom >= 18f -> 2
                 camera.zoom >= 6f -> 5
@@ -144,7 +144,7 @@ internal fun WorldMap(
                             translate(originX, originY)
                             scale(scale, scale, Offset.Zero)
                         }) {
-                            drawPath(landPath, MapLand.copy(alpha = .38f))
+                            drawPath(landPath, landColor.copy(alpha = .38f))
                         }
                     }
                 }
@@ -160,7 +160,6 @@ internal fun WorldMap(
                     center.x + (wrapLongitude(point.longitude - camera.longitude) * scale).toFloat(),
                     center.y + ((camera.latitude - point.latitude) * scale).toFloat(),
                 )
-                val markerColor = if (active) MapMint else MapInk
                 drawCircle(markerColor.copy(alpha = .19f), 19.dp.toPx(), marker)
                 drawCircle(markerColor, 10.dp.toPx(), marker, style = Stroke(2.dp.toPx()))
                 drawCircle(markerColor, 4.dp.toPx(), marker)
@@ -170,22 +169,40 @@ internal fun WorldMap(
         Text(
             mapLabel,
             Modifier.align(Alignment.TopStart).padding(14.dp)
-                .background(Color(0xDD39265E), CircleShape).padding(horizontal = 12.dp, vertical = 7.dp),
-            color = MapInk, style = MaterialTheme.typography.labelMedium,
+                .background(MaterialTheme.colorScheme.surfaceContainer, CircleShape).padding(horizontal = 12.dp, vertical = 7.dp),
+            color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium,
         )
-        Column(
-            Modifier.align(Alignment.BottomEnd).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            MapButton(R.string.zoom_in, camera.zoom < MaxZoom, {
+        MapControls(
+            zoomIn = {
                 camera = camera.copy(zoom = (camera.zoom * 1.65f).coerceAtMost(MaxZoom))
-            }) { ZoomMark(plus = true) }
-            MapButton(R.string.zoom_out, camera.zoom > MinZoom, {
+            },
+            zoomOut = {
                 camera = camera.copy(zoom = (camera.zoom / 1.65f).coerceAtLeast(MinZoom))
-            }) { ZoomMark(plus = false) }
-            MapButton(R.string.center_marker, true, {
+            },
+            center = {
                 camera = camera.copy(latitude = point.latitude, longitude = point.longitude)
-            }) { Icon(painterResource(R.drawable.ic_target), null, Modifier.size(19.dp)) }
+            },
+            canZoomIn = camera.zoom < MaxZoom,
+            canZoomOut = camera.zoom > MinZoom,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+        )
+    }
+}
+
+@Composable
+internal fun MapControls(
+    zoomIn: () -> Unit,
+    zoomOut: () -> Unit,
+    center: () -> Unit,
+    canZoomIn: Boolean,
+    canZoomOut: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        MapButton(R.string.zoom_in, canZoomIn, zoomIn) { ZoomMark(plus = true) }
+        MapButton(R.string.zoom_out, canZoomOut, zoomOut) { ZoomMark(plus = false) }
+        MapButton(R.string.center_marker, true, center) {
+            Icon(painterResource(R.drawable.ic_target), null, Modifier.size(19.dp))
         }
     }
 }
@@ -193,12 +210,14 @@ internal fun WorldMap(
 @Composable
 private fun MapButton(label: Int, enabled: Boolean, action: () -> Unit, content: @Composable () -> Unit) {
     val description = stringResource(label)
+    val colors = MaterialTheme.colorScheme
     IconButton(
         onClick = action, enabled = enabled,
         modifier = Modifier.size(48.dp).semantics { contentDescription = description },
         colors = IconButtonDefaults.filledIconButtonColors(
-            containerColor = Color(0xF04D3775), contentColor = MapInk,
-            disabledContainerColor = Color(0xAA4D3775), disabledContentColor = MapInk.copy(alpha = .45f),
+            containerColor = colors.surfaceContainer, contentColor = colors.primary,
+            disabledContainerColor = colors.surfaceContainer.copy(alpha = .78f),
+            disabledContentColor = colors.onSurface.copy(alpha = .38f),
         ),
         content = content,
     )
