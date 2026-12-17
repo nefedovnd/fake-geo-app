@@ -26,7 +26,7 @@ internal enum class MockStatus {
     val locksPoint: Boolean get() = this == STARTING || this == ACTIVE || this == STOPPING
 }
 
-internal data class MockSession(val status: MockStatus, val endsAt: Long? = null)
+internal data class MockSession(val status: MockStatus, val endsAt: Long? = null, val point: GeoPoint? = null)
 
 internal const val MaxMockMinutes = 1_440
 
@@ -150,7 +150,7 @@ internal class MockLocationService : Service() {
                 }
                 manager.setTestProviderLocation(provider, location)
             }
-            state.value = MockSession(MockStatus.ACTIVE, endsAt)
+            state.value = MockSession(MockStatus.ACTIVE, endsAt, point)
             val delay = endsAt?.let { (it - SystemClock.elapsedRealtime()).coerceIn(0L, 1_000L) } ?: 1_000L
             handler.postDelayed(refresh, delay)
         } catch (_: SecurityException) {
@@ -236,7 +236,7 @@ internal class MockLocationService : Service() {
 
         fun start(context: Context, point: GeoPoint, minutes: Int) {
             if (state.value.status.locksPoint) return
-            state.value = MockSession(MockStatus.STARTING)
+            state.value = MockSession(MockStatus.STARTING, point = point)
             try {
                 context.startForegroundService(
                     Intent(context, MockLocationService::class.java).setAction(StartAction)

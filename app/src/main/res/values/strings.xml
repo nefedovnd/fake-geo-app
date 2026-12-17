@@ -9,6 +9,12 @@
     <string name="zoom_out">Zoom out</string>
     <string name="center_marker">Center on selected point</string>
     <string name="selected_point">Selected point</string>
+    <string name="point_not_selected">No point selected</string>
+    <string name="my_location">My location</string>
+    <string name="finding_device_location">Finding your location…</string>
+    <string name="device_location_permission">Allow location access to center the map on your device.</string>
+    <string name="device_location_unavailable">Couldn’t find your location. Try again or choose a point on the map.</string>
+    <string name="enter_coordinates">Enter coordinates</string>
     <string name="coordinates">Coordinates</string>
     <string name="latitude">Latitude</string>
     <string name="longitude">Longitude</string>

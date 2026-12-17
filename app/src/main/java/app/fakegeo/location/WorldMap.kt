@@ -86,7 +86,7 @@ private val CameraSaver = listSaver<Camera, Double>(
 
 @Composable
 internal fun WorldMap(
-    point: GeoPoint,
+    point: GeoPoint?,
     active: Boolean,
     pointEditable: Boolean,
     focusRequest: Int,
@@ -100,10 +100,10 @@ internal fun WorldMap(
         value = withContext(Dispatchers.IO) { readLand(context) }
     }
     var camera by rememberSaveable(stateSaver = CameraSaver) {
-        mutableStateOf(Camera(point.latitude / 2, point.longitude))
+        mutableStateOf(Camera((point?.latitude ?: 0.0) / 2, point?.longitude ?: 0.0))
     }
     LaunchedEffect(focusRequest) {
-        if (focusRequest > 0) camera = camera.copy(latitude = point.latitude, longitude = point.longitude)
+        if (focusRequest > 0 && point != null) camera = camera.copy(latitude = point.latitude, longitude = point.longitude)
     }
     val mapLabel = stringResource(R.string.map_label)
     val colors = MaterialTheme.colorScheme
@@ -170,13 +170,15 @@ internal fun WorldMap(
                     val x = center.x + ((longitude - camera.longitude) * scale).toFloat()
                     if (x in 0f..size.width) drawLine(grid, Offset(x, mapTop), Offset(x, mapBottom), 1.dp.toPx())
                 }
-                val marker = Offset(
-                    center.x + (wrapLongitude(point.longitude - camera.longitude) * scale).toFloat(),
-                    center.y + ((camera.latitude - point.latitude) * scale).toFloat(),
-                )
-                drawCircle(markerColor.copy(alpha = .19f), 19.dp.toPx(), marker)
-                drawCircle(markerColor, 10.dp.toPx(), marker, style = Stroke(2.dp.toPx()))
-                drawCircle(markerColor, 4.dp.toPx(), marker)
+                if (point != null) {
+                    val marker = Offset(
+                        center.x + (wrapLongitude(point.longitude - camera.longitude) * scale).toFloat(),
+                        center.y + ((camera.latitude - point.latitude) * scale).toFloat(),
+                    )
+                    drawCircle(markerColor.copy(alpha = .19f), 19.dp.toPx(), marker)
+                    drawCircle(markerColor, 10.dp.toPx(), marker, style = Stroke(2.dp.toPx()))
+                    drawCircle(markerColor, 4.dp.toPx(), marker)
+                }
             }
         }
 
@@ -194,10 +196,11 @@ internal fun WorldMap(
                 camera = camera.copy(zoom = (camera.zoom / 1.65f).coerceAtLeast(MinZoom))
             },
             center = {
-                camera = camera.copy(latitude = point.latitude, longitude = point.longitude)
+                if (point != null) camera = camera.copy(latitude = point.latitude, longitude = point.longitude)
             },
             canZoomIn = camera.zoom < MaxZoom,
             canZoomOut = camera.zoom > MinZoom,
+            canCenter = point != null,
             modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
         )
     }
@@ -210,12 +213,13 @@ internal fun MapControls(
     center: () -> Unit,
     canZoomIn: Boolean,
     canZoomOut: Boolean,
+    canCenter: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         MapButton(R.string.zoom_in, canZoomIn, zoomIn) { ZoomMark(plus = true) }
         MapButton(R.string.zoom_out, canZoomOut, zoomOut) { ZoomMark(plus = false) }
-        MapButton(R.string.center_marker, true, center) {
+        MapButton(R.string.center_marker, canCenter, center) {
             Icon(painterResource(R.drawable.ic_target), null, Modifier.size(19.dp))
         }
     }

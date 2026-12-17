@@ -16,8 +16,6 @@ internal data class GeoPoint(val latitude: Double, val longitude: Double) {
     )
 
     companion object {
-        val Initial = GeoPoint(48.85837, 2.294481)
-
         fun checked(latitude: Double, longitude: Double): GeoPoint? =
             if (latitude in -90.0..90.0 && longitude in -180.0..180.0) GeoPoint(latitude, longitude) else null
     }

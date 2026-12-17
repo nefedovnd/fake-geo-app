@@ -8,6 +8,12 @@
     <string name="zoom_out">Отдалить</string>
     <string name="center_marker">Показать выбранную точку</string>
     <string name="selected_point">Выбранная точка</string>
+    <string name="point_not_selected">Точка не выбрана</string>
+    <string name="my_location">Моё местоположение</string>
+    <string name="finding_device_location">Определяем местоположение…</string>
+    <string name="device_location_permission">Разрешите доступ к геолокации, чтобы показать ваше местоположение на карте.</string>
+    <string name="device_location_unavailable">Не удалось определить местоположение. Попробуйте ещё раз или выберите точку на карте.</string>
+    <string name="enter_coordinates">Ввести координаты</string>
     <string name="coordinates">Координаты</string>
     <string name="latitude">Широта</string>
     <string name="longitude">Долгота</string>

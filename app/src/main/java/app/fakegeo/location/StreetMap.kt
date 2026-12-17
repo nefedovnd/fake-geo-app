@@ -60,6 +60,8 @@ import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
 import kotlin.math.abs
 
@@ -76,7 +78,7 @@ private const val HouseNumbers = "fake-geo-house-numbers"
 
 @Composable
 internal fun MapPanel(
-    point: GeoPoint,
+    point: GeoPoint?,
     active: Boolean,
     pointEditable: Boolean,
     focusRequest: Int,
@@ -88,7 +90,7 @@ internal fun MapPanel(
     modifier: Modifier = Modifier,
 ) {
     val online = rememberNetworkAvailable()
-    val supportsStreetMap = online && abs(point.latitude) <= MercatorLatitude
+    val supportsStreetMap = online && (point == null || abs(point.latitude) <= MercatorLatitude)
     var failed by remember(online, dark) { mutableStateOf(false) }
     var camera by rememberSaveable { mutableStateOf<CameraPosition?>(null) }
     val showStreets = preferStreetMap && supportsStreetMap && !failed
@@ -152,7 +154,7 @@ private fun rememberNetworkAvailable(): Boolean {
 
 @Composable
 private fun StreetMap(
-    point: GeoPoint,
+    point: GeoPoint?,
     active: Boolean,
     pointEditable: Boolean,
     focusRequest: Int,
@@ -185,7 +187,7 @@ private fun StreetMap(
     var map by remember(mapView) { mutableStateOf<MapLibreMap?>(null) }
     var style by remember(mapView, styleUrl) { mutableStateOf<Style?>(null) }
     var rendered by remember(mapView) { mutableStateOf(false) }
-    var zoom by remember(mapView) { mutableStateOf(savedCamera?.zoom ?: StreetZoom) }
+    var zoom by remember(mapView) { mutableStateOf(savedCamera?.zoom ?: if (point == null) MinStreetZoom else StreetZoom) }
     var handledFocus by remember(mapView) { mutableIntStateOf(focusRequest) }
 
     DisposableEffect(mapView, lifecycle) {
@@ -199,7 +201,11 @@ private fun StreetMap(
             ready.setPrefetchZoomDelta(0)
             ready.uiSettings.isRotateGesturesEnabled = false
             ready.uiSettings.isTiltGesturesEnabled = false
-            ready.cameraPosition = savedCamera ?: CameraPosition.Builder().target(latestPoint.asLatLng()).zoom(StreetZoom).build()
+            val initialPoint = latestPoint
+            ready.cameraPosition = savedCamera ?: CameraPosition.Builder()
+                .target(initialPoint?.asLatLng() ?: LatLng(0.0, 0.0))
+                .zoom(if (initialPoint == null) MinStreetZoom else StreetZoom)
+                .build()
             ready.addOnCameraIdleListener {
                 zoom = ready.cameraPosition.zoom
                 latestCamera(ready.cameraPosition)
@@ -232,7 +238,7 @@ private fun StreetMap(
         rendered = false
         map?.setStyle(Style.Builder().fromUri(styleUrl)) { ready ->
             ready.addAddressLabels()
-            ready.addSource(GeoJsonSource(SelectedSource, latestPoint.asPoint()))
+            ready.addSource(GeoJsonSource(SelectedSource, latestPoint.markerFeatures()))
             ready.addLayer(CircleLayer(MarkerHalo, SelectedSource).withProperties(
                 PropertyFactory.circleRadius(16f), PropertyFactory.circleOpacity(.22f),
             ))
@@ -250,7 +256,7 @@ private fun StreetMap(
     }
     LaunchedEffect(style, point, accent, markerInk, markerOutline) {
         val ready = style ?: return@LaunchedEffect
-        ready.getSourceAs<GeoJsonSource>(SelectedSource)?.setGeoJson(point.asPoint())
+        ready.getSourceAs<GeoJsonSource>(SelectedSource)?.setGeoJson(point.markerFeatures())
         ready.getLayerAs<CircleLayer>(MarkerHalo)?.setProperties(PropertyFactory.circleColor(markerInk.toArgb()))
         ready.getLayerAs<CircleLayer>(MarkerCenter)?.setProperties(
             PropertyFactory.circleColor(markerInk.toArgb()), PropertyFactory.circleStrokeColor(markerOutline.toArgb()),
@@ -263,8 +269,10 @@ private fun StreetMap(
         val ready = map ?: return@LaunchedEffect
         if (focusRequest != handledFocus) {
             handledFocus = focusRequest
-            rendered = false
-            ready.focusPoint(latestPoint)
+            latestPoint?.let {
+                rendered = false
+                ready.focusPoint(it)
+            }
         }
     }
 
@@ -285,9 +293,10 @@ private fun StreetMap(
         MapControls(
             zoomIn = { map?.animateCamera(CameraUpdateFactory.zoomIn(), 200) },
             zoomOut = { map?.animateCamera(CameraUpdateFactory.zoomOut(), 200) },
-            center = { map?.focusPoint(point) },
+            center = { point?.let { map?.focusPoint(it) } },
             canZoomIn = zoom < MaxStreetZoom,
             canZoomOut = zoom > MinStreetZoom,
+            canCenter = point != null,
             modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
         )
     }
@@ -338,7 +347,9 @@ private fun MapLibreMap.focusPoint(point: GeoPoint) {
 }
 
 private fun GeoPoint.asLatLng() = LatLng(latitude, longitude)
-private fun GeoPoint.asPoint() = Point.fromLngLat(longitude, latitude)
+private fun GeoPoint?.markerFeatures(): FeatureCollection = FeatureCollection.fromFeatures(
+    if (this == null) emptyList() else listOf(Feature.fromGeometry(Point.fromLngLat(longitude, latitude)))
+)
 
 private fun Style.addAddressLabels() {
     addLayer(SymbolLayer(HouseNumbers, "openmaptiles").withSourceLayer("housenumber")

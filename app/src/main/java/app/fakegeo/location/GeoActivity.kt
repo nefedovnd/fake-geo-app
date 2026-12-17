@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -72,7 +73,9 @@ import androidx.core.content.edit
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -80,7 +83,11 @@ class GeoActivity : ComponentActivity() {
     private val preferences by lazy { getSharedPreferences(PreferencesFile, MODE_PRIVATE) }
     private val updates by viewModels<AppUpdates>()
     private var allowed by mutableStateOf(false)
-    private var point by mutableStateOf(GeoPoint.Initial)
+    private var point by mutableStateOf<GeoPoint?>(null)
+    private var mapFocus by mutableIntStateOf(0)
+    private var deviceLocation by mutableStateOf(DeviceLocationState.IDLE)
+    private var locateOnResume = false
+    private var locationJob: Job? = null
     private var minutes by mutableIntStateOf(0)
     private var appearance by mutableStateOf(Appearance())
     private var preferStreetMap by mutableStateOf(true)
@@ -88,15 +95,23 @@ class GeoActivity : ComponentActivity() {
         val ready = updates.state.value as? AppUpdate.Ready
         if (ready != null && packageManager.canRequestPackageInstalls()) installUpdate(ready)
     }
+    private val locationPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (hasDeviceLocationPermission()) {
+            locateOnResume = true
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) locateWhenReady()
+        } else {
+            deviceLocation = DeviceLocationState.NEEDS_PERMISSION
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val savedLatitude = preferences.getString("latitude", null)?.toDoubleOrNull()
-        val savedLongitude = preferences.getString("longitude", null)?.toDoubleOrNull()
-        if (savedLatitude != null && savedLongitude != null) {
-            GeoPoint.checked(savedLatitude, savedLongitude)?.let { point = it }
+        point = MockLocationService.session.value.point ?: savedInstanceState?.let {
+            GeoPoint.checked(it.getDouble("point_latitude", Double.NaN), it.getDouble("point_longitude", Double.NaN))
         }
+        mapFocus = savedInstanceState?.getInt("map_focus") ?: 0
+        locateOnResume = savedInstanceState?.getBoolean("locate_on_resume") ?: true
         minutes = preferences.getInt("mock_minutes", 0).coerceIn(0, MaxMockMinutes)
         appearance = preferences.readAppearance()
         updateLauncherIcon(appearance)
@@ -107,7 +122,7 @@ class GeoActivity : ComponentActivity() {
             val update by updates.state.collectAsStateWithLifecycle()
             var askInstallPermission by rememberSaveable { mutableStateOf(false) }
             val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-                MockLocationService.start(this, point, minutes)
+                point?.let { MockLocationService.start(this, it, minutes) }
             }
             val dark = appearance.mode.usesDarkColors(isSystemInDarkTheme())
             SideEffect {
@@ -118,7 +133,9 @@ class GeoActivity : ComponentActivity() {
             }
             GeoTheme(appearance.palette, dark) {
                 GeoScreen(
-                    point = point, session = session, allowed = allowed,
+                    point = session.point ?: point, session = session, allowed = allowed,
+                    focusRequest = mapFocus, deviceLocation = deviceLocation,
+                    locate = { locateDevice(manual = true) },
                     minutes = minutes, changeMinutes = ::selectDuration,
                     appearance = appearance, dark = dark, changeAppearance = ::selectAppearance,
                     preferStreetMap = preferStreetMap, changeMap = ::selectMap,
@@ -129,6 +146,7 @@ class GeoActivity : ComponentActivity() {
                     },
                     select = ::selectPoint,
                     start = {
+                        stopLocating()
                         if (Build.VERSION.SDK_INT >= 33 &&
                             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
                             !preferences.getBoolean("notification_prompted", false)
@@ -136,7 +154,7 @@ class GeoActivity : ComponentActivity() {
                             preferences.edit { putBoolean("notification_prompted", true) }
                             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else {
-                            MockLocationService.start(this, point, minutes)
+                            point?.let { MockLocationService.start(this, it, minutes) }
                         }
                     },
                     stop = { MockLocationService.stop(this) },
@@ -167,14 +185,85 @@ class GeoActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         allowed = canMockLocation()
+        locateWhenReady()
     }
 
-    private fun selectPoint(newPoint: GeoPoint) {
-        point = newPoint
-        preferences.edit {
-            putString("latitude", point.latitude.toString())
-            putString("longitude", point.longitude.toString())
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == OpenFromLauncher) locateOnResume = true
+    }
+
+    override fun onStop() {
+        if (locationJob?.isActive == true) {
+            stopLocating()
+            locateOnResume = true
         }
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        point?.let {
+            outState.putDouble("point_latitude", it.latitude)
+            outState.putDouble("point_longitude", it.longitude)
+        }
+        outState.putInt("map_focus", mapFocus)
+        outState.putBoolean("locate_on_resume", locateOnResume || locationJob?.isActive == true)
+    }
+
+    private fun locateWhenReady() {
+        if (!locateOnResume) return
+        locateOnResume = false
+        locateDevice(manual = false)
+    }
+
+    private fun locateDevice(manual: Boolean) {
+        if (MockLocationService.session.value.status.locksPoint || locationJob?.isActive == true) return
+        if (!getSystemService(LocationManager::class.java).isLocationEnabled) {
+            deviceLocation = DeviceLocationState.DISABLED
+            if (manual) {
+                locateOnResume = true
+                openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            }
+            return
+        }
+        if (!hasDeviceLocationPermission()) {
+            deviceLocation = DeviceLocationState.NEEDS_PERMISSION
+            val prompted = preferences.getBoolean("location_prompted", false)
+            if (prompted && !manual) return
+            if (prompted && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION) &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
+                locateOnResume = true
+                openSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+            } else {
+                preferences.edit { putBoolean("location_prompted", true) }
+                locationPermissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            }
+            return
+        }
+
+        deviceLocation = DeviceLocationState.SEARCHING
+        locationJob = lifecycleScope.launch {
+            val current = readDeviceLocation()
+            deviceLocation = if (current == null) DeviceLocationState.UNAVAILABLE else DeviceLocationState.IDLE
+            if (current != null && !MockLocationService.session.value.status.locksPoint) {
+                point = current
+                mapFocus++
+            }
+        }
+    }
+
+    private fun stopLocating() {
+        locateOnResume = false
+        locationJob?.cancel()
+        locationJob = null
+        deviceLocation = DeviceLocationState.IDLE
+    }
+
+    private fun selectPoint(newPoint: GeoPoint, recenter: Boolean) {
+        stopLocating()
+        point = newPoint
+        if (recenter) mapFocus++
     }
 
     private fun selectDuration(newMinutes: Int) {
@@ -232,9 +321,9 @@ class GeoActivity : ComponentActivity() {
         Toast.makeText(this, R.string.updates_install_failed, Toast.LENGTH_LONG).show()
     }
 
-    private fun openSettings(action: String) {
+    private fun openSettings(action: String, data: Uri? = null) {
         try {
-            startActivity(Intent(action))
+            startActivity(Intent(action, data))
         } catch (_: ActivityNotFoundException) {
             startActivity(Intent(Settings.ACTION_SETTINGS))
         }
@@ -243,9 +332,12 @@ class GeoActivity : ComponentActivity() {
 
 @Composable
 private fun GeoScreen(
-    point: GeoPoint,
+    point: GeoPoint?,
     session: MockSession,
     allowed: Boolean,
+    focusRequest: Int,
+    deviceLocation: DeviceLocationState,
+    locate: () -> Unit,
     minutes: Int,
     changeMinutes: (Int) -> Unit,
     appearance: Appearance,
@@ -258,7 +350,7 @@ private fun GeoScreen(
     checkUpdate: () -> Unit,
     downloadUpdate: (AppRelease) -> Unit,
     installUpdate: (AppUpdate.Ready) -> Unit,
-    select: (GeoPoint) -> Unit,
+    select: (GeoPoint, Boolean) -> Unit,
     start: () -> Unit,
     stop: () -> Unit,
     openSetup: () -> Unit,
@@ -271,7 +363,6 @@ private fun GeoScreen(
     var showTheme by rememberSaveable { mutableStateOf(false) }
     var showSetup by rememberSaveable { mutableStateOf(false) }
     var showUpdates by rememberSaveable { mutableStateOf(false) }
-    var focusRequest by rememberSaveable { mutableIntStateOf(0) }
     val status = session.status
     val active = status == MockStatus.ACTIVE
     val transient = status == MockStatus.STARTING || status == MockStatus.STOPPING
@@ -305,11 +396,17 @@ private fun GeoScreen(
                             style = MaterialTheme.typography.bodyMedium)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        MapPanel(point, active, !status.locksPoint, focusRequest, dark, appearance.palette, preferStreetMap, changeMap, select,
+                        MapPanel(point, active, !status.locksPoint, focusRequest, dark, appearance.palette, preferStreetMap, changeMap,
+                            { select(it, false) },
                             Modifier.fillMaxWidth().height(310.dp))
                         if (!status.locksPoint) {
-                            Text(stringResource(R.string.map_help), Modifier.padding(horizontal = 5.dp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                            Row(Modifier.fillMaxWidth().padding(start = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(deviceLocation.message ?: R.string.map_help), Modifier.weight(1f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                                TextButton(onClick = locate, enabled = deviceLocation != DeviceLocationState.SEARCHING) {
+                                    Text(stringResource(R.string.my_location))
+                                }
+                            }
                         }
                     }
                     PointCard(point, active, !status.locksPoint) { showEditor = true }
@@ -344,7 +441,7 @@ private fun GeoScreen(
                     }
                 }
                 Button(
-                    onClick = action, enabled = !transient,
+                    onClick = action, enabled = !transient && (active || needsSetup || point != null),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 13.dp).heightIn(min = 56.dp),
                     colors = if (active) ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -367,8 +464,7 @@ private fun GeoScreen(
 
     if (showEditor && !status.locksPoint) {
         CoordinateDialog(point, close = { showEditor = false }) {
-            select(it)
-            focusRequest++
+            select(it, true)
             showEditor = false
         }
     }
@@ -460,23 +556,27 @@ private fun Header(openSettings: () -> Unit) {
 }
 
 @Composable
-private fun PointCard(point: GeoPoint, active: Boolean, editable: Boolean, edit: () -> Unit) {
+private fun PointCard(point: GeoPoint?, active: Boolean, editable: Boolean, edit: () -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 15.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.selected_point), Modifier.weight(1f),
+                Text(stringResource(if (point == null) R.string.point_not_selected else R.string.selected_point), Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 if (!editable) {
                     StatusPill(active)
                 } else {
-                    FilledTonalButton(onClick = edit) { Text(stringResource(R.string.edit_point)) }
+                    FilledTonalButton(onClick = edit) {
+                        Text(stringResource(if (point == null) R.string.enter_coordinates else R.string.edit_point))
+                    }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CoordinateValue(R.string.latitude, point.latitude, Modifier.weight(1f))
-                CoordinateValue(R.string.longitude, point.longitude, Modifier.weight(1f))
+            if (point != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CoordinateValue(R.string.latitude, point.latitude, Modifier.weight(1f))
+                    CoordinateValue(R.string.longitude, point.longitude, Modifier.weight(1f))
+                }
             }
         }
     }
@@ -504,9 +604,9 @@ private fun CoordinateValue(label: Int, value: Double, modifier: Modifier) {
 }
 
 @Composable
-private fun CoordinateDialog(point: GeoPoint, close: () -> Unit, save: (GeoPoint) -> Unit) {
-    var latitude by rememberSaveable { mutableStateOf(formatCoordinate(point.latitude)) }
-    var longitude by rememberSaveable { mutableStateOf(formatCoordinate(point.longitude)) }
+private fun CoordinateDialog(point: GeoPoint?, close: () -> Unit, save: (GeoPoint) -> Unit) {
+    var latitude by rememberSaveable { mutableStateOf(point?.let { formatCoordinate(it.latitude) }.orEmpty()) }
+    var longitude by rememberSaveable { mutableStateOf(point?.let { formatCoordinate(it.longitude) }.orEmpty()) }
     var submitted by rememberSaveable { mutableStateOf(false) }
     val lat = parseCoordinate(latitude, 90)
     val lon = parseCoordinate(longitude, 180)
