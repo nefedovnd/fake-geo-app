@@ -49,4 +49,26 @@ class MotionTest {
         assertTrue(abs(abs(middle.longitude) - 180) < .0001)
         assertNull(MotionSettings(mode = MotionMode.ROUTE).plan(null, listOf(first, first)))
     }
+
+    @Test
+    fun roadRouteUsesRoadGeometryAndTheManualSpeed() {
+        val start = GeoPoint(0.0, 0.0)
+        val turn = start.offset(200.0, 90.0)
+        val end = turn.offset(100.0, 0.0)
+        val waypoints = listOf(start, end)
+        val geometry = listOf(start, turn, end)
+        val settings = MotionSettings(mode = MotionMode.ROUTE, speed = 36.0, routeKind = RouteKind.ROADS)
+
+        assertNull(settings.plan(null, waypoints))
+        assertTrue(settings.preview(null, waypoints, null).route.isEmpty())
+        assertEquals(geometry, settings.preview(null, waypoints, geometry).route)
+        val plan = settings.plan(null, waypoints, geometry) as MotionPlan.Route
+        assertEquals(waypoints, plan.waypoints)
+        val playback = MotionPlayback(plan)
+        assertEquals(30_000.0, playback.durationMillis!!.toDouble(), 1.0)
+        val fix = playback.at(10_000)
+        assertEquals(0.0, fix.point.latitude, 1e-8)
+        assertEquals(10f, fix.metersPerSecond, .001f)
+        assertEquals(waypoints, settings.copy(routeKind = RouteKind.DIRECT).preview(null, waypoints, geometry).route)
+    }
 }

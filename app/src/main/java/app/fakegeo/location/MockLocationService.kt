@@ -238,7 +238,7 @@ internal class MockLocationService : Service() {
         val summary = when (plan) {
             is MotionPlan.Fixed -> plan.start.formatted()
             is MotionPlan.Radius -> getString(R.string.motion_radius_summary, plan.meters, motionNumber(plan.speedKmh))
-            is MotionPlan.Route -> getString(R.string.motion_route_summary, motionNumber(plan.speedKmh))
+            is MotionPlan.Route -> getString(R.string.motion_route_summary, getString(plan.kind.label), motionNumber(plan.speedKmh))
         }
         val builder = Notification.Builder(this, Channel)
             .setSmallIcon(R.drawable.ic_target)

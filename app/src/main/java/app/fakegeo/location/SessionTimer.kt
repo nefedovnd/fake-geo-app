@@ -62,7 +62,7 @@ internal fun SimulationBar(minutes: Int, session: MockSession, motion: MotionSet
         val motionLabel = when (motion.mode) {
             MotionMode.FIXED -> stringResource(R.string.motion_fixed)
             MotionMode.RADIUS -> stringResource(R.string.motion_radius_summary, motion.radius, motionNumber(motion.speed))
-            MotionMode.ROUTE -> stringResource(R.string.motion_route_summary, motionNumber(motion.speed))
+            MotionMode.ROUTE -> stringResource(R.string.motion_route_summary, stringResource(motion.routeKind.label), motionNumber(motion.speed))
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             val editable = !session.status.locksPoint

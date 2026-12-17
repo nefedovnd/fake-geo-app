@@ -93,6 +93,7 @@ import kotlinx.coroutines.launch
 class GeoActivity : ComponentActivity() {
     private val preferences by lazy { getSharedPreferences(PreferencesFile, MODE_PRIVATE) }
     private val updates by viewModels<AppUpdates>()
+    private val roadRouting by viewModels<RoadRouting>()
     private var allowed by mutableStateOf(false)
     private var point by mutableStateOf<GeoPoint?>(null)
     private var actualPoint by mutableStateOf<GeoPoint?>(null)
@@ -124,7 +125,7 @@ class GeoActivity : ComponentActivity() {
         enableEdgeToEdge()
         val session = MockLocationService.session.value
         point = savedInstanceState?.readPoint("point") ?: session.plan?.takeUnless { it is MotionPlan.Route }?.start
-        route = savedInstanceState?.readRoute() ?: (session.plan as? MotionPlan.Route)?.points.orEmpty()
+        route = savedInstanceState?.readRoute() ?: (session.plan as? MotionPlan.Route)?.waypoints.orEmpty()
         actualPoint = session.devicePoint ?: savedInstanceState?.readPoint("device")
         mapFocus = savedInstanceState?.readPoint("focus")?.let { MapFocus(it, savedInstanceState.getInt("map_focus")) }
         dismissedUpdate = preferences.getString("dismissed_update", null)
@@ -134,6 +135,7 @@ class GeoActivity : ComponentActivity() {
             mode = MotionMode.entries.firstOrNull { it.name == preferences.getString("motion_mode", null) } ?: MotionMode.FIXED,
             radius = preferences.getInt("motion_radius", 100).coerceIn(RadiusMeters),
             speed = preferences.getString("motion_speed", null)?.toDoubleOrNull()?.takeIf { it in SpeedKmh } ?: 5.0,
+            routeKind = RouteKind.entries.firstOrNull { it.name == preferences.getString("route_kind", null) } ?: RouteKind.DIRECT,
         )
         appearance = preferences.readAppearance()
         updateLauncherIcon(appearance)
@@ -158,7 +160,8 @@ class GeoActivity : ComponentActivity() {
                     point = session.point ?: if (motion.mode == MotionMode.ROUTE) route.firstOrNull() else point,
                     session = session, allowed = allowed,
                     motion = motion, route = route, changeMotion = ::selectMotion,
-                    undoRoute = { route = route.dropLast(1) }, clearRoute = { route = emptyList() },
+                    roadRoute = roadRouting.state, buildRoadRoute = { roadRouting.build(route) },
+                    undoRoute = { replaceRoute(route.dropLast(1)) }, clearRoute = { replaceRoute(emptyList()) },
                     devicePoint = session.devicePoint ?: actualPoint,
                     focus = mapFocus, deviceLocation = deviceLocation,
                     locate = { locateDevice(manual = true) },
@@ -314,14 +317,20 @@ class GeoActivity : ComponentActivity() {
         stopLocating()
         if (motion.mode == MotionMode.ROUTE) {
             if (recenter) {
-                route = listOf(newPoint) + route.drop(1)
+                replaceRoute(listOf(newPoint) + route.drop(1))
             } else if (route.size < MaxWaypoints && (route.lastOrNull()?.distanceTo(newPoint) ?: 1.0) > .25) {
-                route = route + newPoint
+                replaceRoute(route + newPoint)
             }
         } else {
             point = newPoint
         }
         if (recenter) focusOn(newPoint)
+    }
+
+    private fun replaceRoute(points: List<GeoPoint>) {
+        if (route == points) return
+        roadRouting.clear()
+        route = points
     }
 
     private fun selectMotion(settings: MotionSettings) {
@@ -331,6 +340,7 @@ class GeoActivity : ComponentActivity() {
             putString("motion_mode", settings.mode.name)
             putInt("motion_radius", settings.radius)
             putString("motion_speed", settings.speed.toString())
+            putString("route_kind", settings.routeKind.name)
         }
         if (modeChanged) {
             val origin = if (motion.mode == MotionMode.ROUTE) route.firstOrNull() else point
@@ -339,7 +349,7 @@ class GeoActivity : ComponentActivity() {
     }
 
     private fun startSimulation() {
-        val plan = motion.plan(point, route) ?: return
+        val plan = motion.plan(point, route, (roadRouting.state as? RoadRoute.Ready)?.line) ?: return
         MockLocationService.start(this, plan, minutes, actualPoint)
     }
 
@@ -469,6 +479,8 @@ private fun GeoScreen(
     changeMinutes: (Int) -> Unit,
     motion: MotionSettings,
     route: List<GeoPoint>,
+    roadRoute: RoadRoute,
+    buildRoadRoute: () -> Unit,
     changeMotion: (MotionSettings) -> Unit,
     undoRoute: () -> Unit,
     clearRoute: () -> Unit,
@@ -504,9 +516,14 @@ private fun GeoScreen(
     val needsSetup = !allowed && !status.locksPoint
     val locationOff = status == MockStatus.LOCATION_DISABLED
     val routeMode = motion.mode == MotionMode.ROUTE
-    val canStart = if (routeMode) remember(route) { route.size >= 2 && routeMeters(route) > .25 } else point != null
+    val usesRoads = routeMode && motion.routeKind == RouteKind.ROADS
+    val sessionRoute = session.plan as? MotionPlan.Route
+    val roadLine = if (sessionRoute?.kind == RouteKind.ROADS) sessionRoute.points else (roadRoute as? RoadRoute.Ready)?.line
+    val canStart = remember(motion, route, roadLine, point != null) {
+        if (routeMode) motion.plan(null, route, roadLine) != null else point != null
+    }
     val anchor = session.plan?.start ?: point
-    val preview = remember(motion, anchor, route) { motion.preview(anchor, route) }
+    val preview = remember(motion, anchor, route, roadLine) { motion.preview(anchor, route, roadLine) }
     val primaryLabel = when {
         status == MockStatus.STARTING -> R.string.starting
         status == MockStatus.STOPPING -> R.string.stopping
@@ -544,7 +561,11 @@ private fun GeoScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                     SimulationBar(minutes, session, motion, editTimer = { showTimer = true }, editMotion = { showMotion = true })
-                    if (routeMode && !status.locksPoint) RouteEditor(route, undoRoute, clearRoute)
+                    if (routeMode && !status.locksPoint) {
+                        RouteEditor(route, if (usesRoads) roadLine else route, undoRoute, clearRoute)
+                        if (usesRoads && route.size >= 2) RoadRouteStatus(roadRoute, buildRoadRoute)
+                    }
+                    if (usesRoads && roadLine != null) RoadAttribution()
                     val pointLabel = when {
                         active && motion.mode != MotionMode.FIXED -> R.string.motion_live_point
                         routeMode && point != null -> R.string.motion_route_start
