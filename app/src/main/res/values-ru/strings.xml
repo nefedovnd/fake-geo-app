@@ -58,9 +58,8 @@
     <string name="motion_route_summary">%1$s · %2$s км/ч</string>
     <string name="route_direct">По прямой</string>
     <string name="route_roads">По дорогам</string>
-    <string name="route_roads_hint">Выбранные точки привязываются к ближайшим автомобильным дорогам.</string>
-    <string name="route_request_info">Для построения маршрута выбранные точки отправляются в OSRM.</string>
-    <string name="route_build">Построить</string>
+    <string name="route_roads_hint">Маршрут строится автоматически. Выбранные точки отправляются в сервис OSRM.</string>
+    <string name="route_fit">Весь маршрут</string>
     <string name="route_building">Строим маршрут по дорогам…</string>
     <string name="route_retry">Повторить</string>
     <string name="route_no_roads">Маршрут не найден. Попробуйте выбрать точки ближе к автомобильной дороге.</string>

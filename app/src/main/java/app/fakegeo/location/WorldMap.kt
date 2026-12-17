@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -40,11 +41,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -55,8 +58,8 @@ import kotlin.math.min
 private data class Camera(val latitude: Double, val longitude: Double, val zoom: Float = 1f) {
     fun scale(width: Float, height: Float) = min(width / 300f, height / 150f) * zoom
 
-    fun transform(pan: Offset, factor: Float, anchor: Offset, width: Float, height: Float): Camera {
-        val nextZoom = (zoom * factor).coerceIn(MinZoom, MaxZoom)
+    fun transform(pan: Offset, factor: Float, anchor: Offset, width: Float, height: Float, maxZoom: Float): Camera {
+        val nextZoom = (zoom * factor).coerceIn(MinZoom, maxZoom)
         val before = scale(width, height)
         val after = before * nextZoom / zoom
         val x = anchor.x - width / 2
@@ -97,6 +100,7 @@ private data class Camera(val latitude: Double, val longitude: Double, val zoom:
 
 private const val MinZoom = .8f
 private const val MaxZoom = 48f
+private const val MaxRouteZoom = 750_000f
 internal val DeviceMarkerColor = Color(0xFF3789EF)
 private val CameraSaver = listSaver<Camera, Double>(
     save = { listOf(it.latitude, it.longitude, it.zoom.toDouble()) },
@@ -111,6 +115,7 @@ internal fun WorldMap(
     pointEditable: Boolean,
     focus: MapFocus?,
     preview: MotionPreview,
+    roadBounds: RouteBounds?,
     dark: Boolean,
     palette: ThemePalette,
     onPoint: (GeoPoint) -> Unit,
@@ -126,6 +131,8 @@ internal fun WorldMap(
         val initial = focus?.point ?: point ?: devicePoint
         mutableStateOf(Camera((initial?.latitude ?: 0.0) / 2, initial?.longitude ?: 0.0))
     }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val zoomLimit = if (roadBounds != null || camera.zoom > MaxZoom) MaxRouteZoom else MaxZoom
     LaunchedEffect(focus) {
         focus?.point?.let { camera = camera.copy(latitude = it.latitude, longitude = it.longitude) }
     }
@@ -148,7 +155,7 @@ internal fun WorldMap(
         else -> listOf(Color(0xFFE9DDFB), Color(0xFFCFC0EE))
     }
 
-    Box(modifier.clip(RoundedCornerShape(32.dp)).background(Brush.linearGradient(background))) {
+    Box(modifier.clip(RoundedCornerShape(32.dp)).background(Brush.linearGradient(background)).onSizeChanged { viewport = it }) {
         Canvas(
             Modifier.fillMaxSize()
                 .semantics { contentDescription = mapLabel }
@@ -157,9 +164,9 @@ internal fun WorldMap(
                         camera.selectedAt(tap, size.width.toFloat(), size.height.toFloat())?.let(onPoint)
                     }
                 }
-                .pointerInput(Unit) {
+                .pointerInput(zoomLimit) {
                     detectTransformGestures { anchor, pan, zoom, _ ->
-                        camera = camera.transform(pan, zoom, anchor, size.width.toFloat(), size.height.toFloat())
+                        camera = camera.transform(pan, zoom, anchor, size.width.toFloat(), size.height.toFloat(), zoomLimit)
                     }
                 }
         ) {
@@ -202,6 +209,7 @@ internal fun WorldMap(
                     }
                     if (preview.route.size >= 2) {
                         val path = camera.projectPath(preview.route, center, scale, world, closed = false)
+                        drawPath(path, colors.surface, style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
                         drawPath(path, colors.primary, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
                     }
                 }
@@ -226,15 +234,31 @@ internal fun WorldMap(
                 .background(MaterialTheme.colorScheme.surfaceContainer, CircleShape).padding(horizontal = 12.dp, vertical = 7.dp),
             color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium,
         )
+        if (roadBounds != null) {
+            MapModeButton(R.string.route_fit, onClick = {
+                val width = viewport.width.toFloat()
+                val height = viewport.height.toFloat()
+                val baseScale = Camera(0.0, 0.0).scale(width, height)
+                if (baseScale > 0) {
+                    val widthScale = width * .74 / (roadBounds.east - roadBounds.west).coerceAtLeast(.000001)
+                    val heightScale = height * .74 / (roadBounds.north - roadBounds.south).coerceAtLeast(.000001)
+                    camera = Camera(
+                        (roadBounds.north + roadBounds.south) / 2,
+                        wrapLongitude((roadBounds.east + roadBounds.west) / 2),
+                        (minOf(widthScale, heightScale) / baseScale).toFloat().coerceIn(MinZoom, MaxRouteZoom),
+                    )
+                }
+            }, modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 50.dp))
+        }
         MapControls(
             zoomIn = {
-                camera = camera.copy(zoom = (camera.zoom * 1.65f).coerceAtMost(MaxZoom))
+                camera = camera.copy(zoom = (camera.zoom * 1.65f).coerceAtMost(zoomLimit))
             },
             zoomOut = {
                 camera = camera.copy(zoom = (camera.zoom / 1.65f).coerceAtLeast(MinZoom))
             },
             locate = locate,
-            canZoomIn = camera.zoom < MaxZoom,
+            canZoomIn = camera.zoom < zoomLimit,
             canZoomOut = camera.zoom > MinZoom,
             canLocate = !locating,
             modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),

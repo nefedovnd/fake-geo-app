@@ -71,4 +71,13 @@ class MotionTest {
         assertEquals(10f, fix.metersPerSecond, .001f)
         assertEquals(waypoints, settings.copy(routeKind = RouteKind.DIRECT).preview(null, waypoints, geometry).route)
     }
+
+    @Test
+    fun routeBoundsIncludeAllBendsAndUseOneWorldAcrossTheDateLine() {
+        val bounds = listOf(GeoPoint(52.0, 179.1), GeoPoint(51.0, -179.7), GeoPoint(53.0, -179.9)).routeBounds()!!
+        assertEquals(51.0, bounds.south, 1e-8)
+        assertEquals(53.0, bounds.north, 1e-8)
+        assertEquals(179.1, bounds.west, 1e-8)
+        assertEquals(180.3, bounds.east, 1e-8)
+    }
 }

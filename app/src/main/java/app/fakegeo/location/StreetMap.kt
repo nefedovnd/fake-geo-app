@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -50,6 +51,7 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
@@ -83,6 +85,7 @@ private const val HouseNumbers = "fake-geo-house-numbers"
 private const val MotionSource = "fake-geo-motion"
 private const val RadiusFill = "fake-geo-radius-fill"
 private const val MotionLine = "fake-geo-motion-line"
+private const val MotionLineCasing = "fake-geo-motion-line-casing"
 private const val RouteWaypoints = "fake-geo-waypoints"
 
 @Composable
@@ -93,6 +96,7 @@ internal fun MapPanel(
     pointEditable: Boolean,
     focus: MapFocus?,
     preview: MotionPreview,
+    roadBounds: RouteBounds?,
     dark: Boolean,
     palette: ThemePalette,
     preferStreetMap: Boolean,
@@ -115,7 +119,7 @@ internal fun MapPanel(
     Box(modifier) {
         if (showStreets) {
             StreetMap(
-                point, devicePoint, active, pointEditable, focus, preview, dark, camera,
+                point, devicePoint, active, pointEditable, focus, preview, roadBounds, dark, camera,
                 onCamera = { camera = it },
                 onPoint = onPoint,
                 onOffline = { changeMap(false) },
@@ -124,7 +128,7 @@ internal fun MapPanel(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            WorldMap(point, devicePoint, active, pointEditable, focus, preview, dark, palette, onPoint = {
+            WorldMap(point, devicePoint, active, pointEditable, focus, preview, roadBounds, dark, palette, onPoint = {
                 camera = null
                 onPoint(it)
             }, locate = locate, locating = locating, modifier = Modifier.fillMaxSize())
@@ -175,6 +179,7 @@ private fun StreetMap(
     pointEditable: Boolean,
     focus: MapFocus?,
     preview: MotionPreview,
+    roadBounds: RouteBounds?,
     dark: Boolean,
     savedCamera: CameraPosition?,
     onCamera: (CameraPosition) -> Unit,
@@ -186,6 +191,8 @@ private fun StreetMap(
     modifier: Modifier,
 ) {
     val context = LocalContext.current
+    val fitMargin = with(LocalDensity.current) { 24.dp.roundToPx() }
+    val fitControlsPadding = with(LocalDensity.current) { 68.dp.roundToPx() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val accent = MaterialTheme.colorScheme.primary
     val markerInk = if (active) MaterialTheme.colorScheme.secondary else accent
@@ -282,6 +289,7 @@ private fun StreetMap(
         ready.getSourceAs<GeoJsonSource>(MotionSource)?.setGeoJson(preview.features())
         ready.getLayerAs<FillLayer>(RadiusFill)?.setProperties(PropertyFactory.fillColor(accent.toArgb()))
         ready.getLayerAs<LineLayer>(MotionLine)?.setProperties(PropertyFactory.lineColor(accent.toArgb()))
+        ready.getLayerAs<LineLayer>(MotionLineCasing)?.setProperties(PropertyFactory.lineColor(markerOutline.toArgb()))
         ready.getLayerAs<CircleLayer>(RouteWaypoints)?.setProperties(
             PropertyFactory.circleColor(accent.toArgb()), PropertyFactory.circleStrokeColor(markerOutline.toArgb()),
         )
@@ -318,6 +326,14 @@ private fun StreetMap(
             modifier = Modifier.fillMaxSize().semantics { contentDescription = mapDescription },
         )
         MapModeButton(R.string.map_show_offline, onOffline, Modifier.align(Alignment.TopStart).padding(10.dp))
+        if (style != null && roadBounds != null) {
+            MapModeButton(R.string.route_fit, onClick = {
+                val left = minOf(fitMargin, mapView.width / 4)
+                val right = minOf(fitControlsPadding, mapView.width / 4)
+                val vertical = minOf(fitControlsPadding, mapView.height / 4)
+                if (left > 0 && vertical > 0) map?.fitRoute(roadBounds, intArrayOf(left, vertical, right, vertical))
+            }, modifier = Modifier.align(Alignment.TopEnd).padding(10.dp))
+        }
         if (style == null || !rendered) {
             Surface(shape = RoundedCornerShape(16.dp), modifier = Modifier.align(Alignment.Center)) {
                 Text(stringResource(R.string.map_loading), Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
@@ -382,6 +398,16 @@ private fun MapLibreMap.focusPoint(point: GeoPoint) {
     moveCamera(CameraUpdateFactory.newLatLngZoom(point.asLatLng(), cameraPosition.zoom.coerceAtLeast(StreetZoom)))
 }
 
+private fun MapLibreMap.fitRoute(bounds: RouteBounds, padding: IntArray) {
+    val area = LatLngBounds.from(
+        bounds.north.coerceIn(-MercatorLatitude, MercatorLatitude), bounds.east,
+        bounds.south.coerceIn(-MercatorLatitude, MercatorLatitude), bounds.west,
+    )
+    val target = getCameraForLatLngBounds(area, padding) ?: return
+    val fitted = CameraPosition.Builder(target).zoom(target.zoom.coerceIn(MinStreetZoom, MaxStreetZoom)).build()
+    animateCamera(CameraUpdateFactory.newCameraPosition(fitted), 350)
+}
+
 private fun GeoPoint.asLatLng() = LatLng(latitude, longitude)
 private fun markerFeatures(point: GeoPoint?, devicePoint: GeoPoint?): FeatureCollection {
     fun marker(location: GeoPoint?, kind: String): Feature? = location?.takeIf { abs(it.latitude) <= MercatorLatitude }
@@ -395,6 +421,10 @@ private fun Style.addMotionLayers() {
     addLayer(FillLayer(RadiusFill, MotionSource)
         .withFilter(Expression.eq(Expression.geometryType(), Expression.literal("Polygon")))
         .withProperties(PropertyFactory.fillOpacity(.22f)))
+    addLayer(LineLayer(MotionLineCasing, MotionSource)
+        .withFilter(Expression.eq(Expression.geometryType(), Expression.literal("LineString")))
+        .withProperties(PropertyFactory.lineWidth(7f), PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
     addLayer(LineLayer(MotionLine, MotionSource).withProperties(
         PropertyFactory.lineWidth(3.5f), PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
         PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
@@ -437,7 +467,7 @@ private fun Style.addAddressLabels() {
 }
 
 @Composable
-private fun MapModeButton(label: Int, onClick: () -> Unit, modifier: Modifier) {
+internal fun MapModeButton(label: Int, onClick: () -> Unit, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     FilledTonalButton(
         onClick = onClick, modifier = modifier,

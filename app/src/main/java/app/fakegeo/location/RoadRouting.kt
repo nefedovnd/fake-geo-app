@@ -31,18 +31,30 @@ internal sealed interface RoadRoute {
 internal class RoadRouting : ViewModel() {
     var state by mutableStateOf<RoadRoute>(RoadRoute.Unbuilt)
         private set
+    private var waypoints = emptyList<GeoPoint>()
     private var request: Job? = null
 
-    fun build(points: List<GeoPoint>) {
-        if (state == RoadRoute.Building || points.size < 2) return
-        state = RoadRoute.Building
-        request = viewModelScope.launch { state = RoadService.route(points) }
+    fun update(points: List<GeoPoint>, activeLine: List<GeoPoint>? = null) {
+        if (waypoints == points) return
+        request?.cancel()
+        waypoints = points
+        when {
+            activeLine != null -> state = RoadRoute.Ready(activeLine)
+            points.size < 2 -> state = RoadRoute.Unbuilt
+            else -> build(points, waitMillis = 1_000L)
+        }
     }
 
-    fun clear() {
-        request?.cancel()
-        request = null
-        state = RoadRoute.Unbuilt
+    fun retry() {
+        if (state is RoadRoute.Failed) build(waypoints, waitMillis = 0L)
+    }
+
+    private fun build(points: List<GeoPoint>, waitMillis: Long) {
+        state = RoadRoute.Building
+        request = viewModelScope.launch {
+            delay(waitMillis)
+            state = RoadService.route(points)
+        }
     }
 }
 

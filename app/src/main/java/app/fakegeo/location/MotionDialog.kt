@@ -147,20 +147,17 @@ internal fun RouteEditor(points: List<GeoPoint>, line: List<GeoPoint>?, undo: ()
 }
 
 @Composable
-internal fun RoadRouteStatus(state: RoadRoute, build: () -> Unit) {
-    if (state is RoadRoute.Ready) return
+internal fun RoadRouteStatus(state: RoadRoute, retry: () -> Unit) {
     val message = when (state) {
-        RoadRoute.Unbuilt -> R.string.route_request_info
+        RoadRoute.Unbuilt, is RoadRoute.Ready -> return
         RoadRoute.Building -> R.string.route_building
         is RoadRoute.Failed -> state.message
     }
     Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(message), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (state != RoadRoute.Building) {
-            TextButton(onClick = build) {
-                Text(stringResource(if (state is RoadRoute.Failed) R.string.route_retry else R.string.route_build))
-            }
+        if (state is RoadRoute.Failed) {
+            TextButton(onClick = retry) { Text(stringResource(R.string.route_retry)) }
         }
     }
 }

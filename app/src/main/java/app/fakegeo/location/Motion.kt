@@ -108,6 +108,25 @@ private fun List<GeoPoint>.legs() = zipWithNext(::Leg).filter { it.meters > 1e-6
 
 internal fun routeMeters(points: List<GeoPoint>): Double = (1 until points.size).sumOf { points[it - 1].distanceTo(points[it]) }
 
+internal data class RouteBounds(val south: Double, val west: Double, val north: Double, val east: Double)
+
+internal fun List<GeoPoint>.routeBounds(): RouteBounds? {
+    val first = firstOrNull() ?: return null
+    var south = first.latitude
+    var north = first.latitude
+    var west = first.longitude
+    var east = first.longitude
+    var longitude = first.longitude
+    for (point in this) {
+        longitude += wrapLongitude(point.longitude - longitude)
+        south = minOf(south, point.latitude)
+        north = maxOf(north, point.latitude)
+        west = minOf(west, longitude)
+        east = maxOf(east, longitude)
+    }
+    return RouteBounds(south, west, north, east)
+}
+
 internal fun GeoPoint.distanceTo(other: GeoPoint): Double {
     val from = Math.toRadians(latitude)
     val to = Math.toRadians(other.latitude)
