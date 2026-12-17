@@ -26,7 +26,8 @@
     <string name="setup_title">Developer options</string>
     <string name="setup_button">Set up Android</string>
     <string name="setup_instructions">Under “Select mock location app,” choose Fake Geo. If the menu is hidden, tap “Build number” seven times in About phone.</string>
-    <string name="open_settings">Open Android settings</string>
+    <string name="open_settings">Open developer options</string>
+    <string name="open_about_phone">About phone</string>
     <string name="setup_required">Select Fake Geo as the mock location app.</string>
     <string name="enable_location">Turn on Location in Android settings.</string>
     <string name="location_settings">Location settings</string>

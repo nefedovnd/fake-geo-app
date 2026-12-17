@@ -140,7 +140,8 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     stop = { MockLocationService.stop(this) },
-                    openSetup = ::openSetup,
+                    openSetup = { openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) },
+                    openAboutPhone = { openSettings(Settings.ACTION_DEVICE_INFO_SETTINGS) },
                     openLocation = { openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS) },
                 )
                 if (askInstallPermission) {
@@ -226,11 +227,6 @@ class MainActivity : ComponentActivity() {
         Toast.makeText(this, R.string.updates_install_failed, Toast.LENGTH_LONG).show()
     }
 
-    private fun openSetup() {
-        val developerMode = Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) != 0
-        openSettings(if (developerMode) Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS else Settings.ACTION_DEVICE_INFO_SETTINGS)
-    }
-
     private fun openSettings(action: String) {
         try {
             startActivity(Intent(action))
@@ -261,6 +257,7 @@ private fun GeoScreen(
     start: () -> Unit,
     stop: () -> Unit,
     openSetup: () -> Unit,
+    openAboutPhone: () -> Unit,
     openLocation: () -> Unit,
 ) {
     var showEditor by rememberSaveable { mutableStateOf(false) }
@@ -416,7 +413,15 @@ private fun GeoScreen(
             onDismissRequest = { showSetup = false },
             icon = { Icon(Icons.Default.Settings, null) },
             title = { Text(stringResource(R.string.setup_title)) },
-            text = { Text(stringResource(R.string.setup_instructions)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.setup_instructions))
+                    TextButton(onClick = {
+                        showSetup = false
+                        openAboutPhone()
+                    }) { Text(stringResource(R.string.open_about_phone)) }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showSetup = false

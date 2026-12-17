@@ -25,7 +25,8 @@
     <string name="setup_title">Параметры разработчика</string>
     <string name="setup_button">Настроить Android</string>
     <string name="setup_instructions">В разделе «Выбрать приложение для фиктивных местоположений» укажите Fake Geo. Чтобы открыть параметры разработчика, семь раз нажмите «Номер сборки» в разделе «О телефоне».</string>
-    <string name="open_settings">Открыть настройки Android</string>
+    <string name="open_settings">Открыть параметры разработчика</string>
+    <string name="open_about_phone">О телефоне</string>
     <string name="setup_required">Выберите Fake Geo для фиктивных местоположений.</string>
     <string name="enable_location">Включите геолокацию в настройках Android.</string>
     <string name="location_settings">Настройки геолокации</string>
