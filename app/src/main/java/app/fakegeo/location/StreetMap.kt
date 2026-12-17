@@ -68,7 +68,7 @@ private const val StreetZoom = 15.5
 private const val MinStreetZoom = 1.0
 private const val MaxStreetZoom = 20.0
 private const val LightStyle = "https://tiles.openfreemap.org/styles/bright"
-private const val DarkStyle = "https://tiles.openfreemap.org/styles/dark"
+private const val DarkStyle = "https://tiles.openfreemap.org/styles/fiord"
 private const val SelectedSource = "fake-geo-selected-point"
 private const val MarkerHalo = "fake-geo-marker-halo"
 private const val MarkerCenter = "fake-geo-marker-center"
@@ -181,15 +181,19 @@ private fun StreetMap(
     }
     var map by remember(mapView) { mutableStateOf<MapLibreMap?>(null) }
     var style by remember(mapView, styleUrl) { mutableStateOf<Style?>(null) }
+    var rendered by remember(mapView) { mutableStateOf(false) }
     var zoom by remember(mapView) { mutableStateOf(savedCamera?.zoom ?: StreetZoom) }
     var handledFocus by remember(mapView) { mutableIntStateOf(focusRequest) }
 
     DisposableEffect(mapView, lifecycle) {
         val fail = MapView.OnDidFailLoadingMapListener { latestFailure() }
+        val idle = MapView.OnDidBecomeIdleListener { rendered = true }
         mapView.addOnDidFailLoadingMapListener(fail)
+        mapView.addOnDidBecomeIdleListener(idle)
         mapView.getMapAsync { ready ->
             ready.setMinZoomPreference(MinStreetZoom)
             ready.setMaxZoomPreference(MaxStreetZoom)
+            ready.setPrefetchZoomDelta(0)
             ready.uiSettings.isRotateGesturesEnabled = false
             ready.uiSettings.isTiltGesturesEnabled = false
             ready.cameraPosition = savedCamera ?: CameraPosition.Builder().target(latestPoint.asLatLng()).zoom(StreetZoom).build()
@@ -216,11 +220,13 @@ private fun StreetMap(
         val removeLifecycle = connectMapLifecycle(mapView, lifecycle, context.applicationContext)
         onDispose {
             mapView.removeOnDidFailLoadingMapListener(fail)
+            mapView.removeOnDidBecomeIdleListener(idle)
             removeLifecycle()
         }
     }
 
     LaunchedEffect(map, styleUrl) {
+        rendered = false
         map?.setStyle(Style.Builder().fromUri(styleUrl)) { ready ->
             ready.addAddressLabels(dark)
             ready.addSource(GeoJsonSource(SelectedSource, latestPoint.asPoint()))
@@ -233,10 +239,10 @@ private fun StreetMap(
             style = ready
         }
     }
-    LaunchedEffect(styleUrl, style) {
-        if (style == null) {
-            delay(18_000L)
-            latestFailure()
+    LaunchedEffect(styleUrl, rendered) {
+        if (!rendered) {
+            delay(24_000L)
+            if (style == null) latestFailure() else rendered = true
         }
     }
     LaunchedEffect(style, point, markerInk, markerOutline) {
@@ -251,6 +257,7 @@ private fun StreetMap(
         val ready = map ?: return@LaunchedEffect
         if (focusRequest != handledFocus) {
             handledFocus = focusRequest
+            rendered = false
             ready.focusPoint(latestPoint)
         }
     }
@@ -261,11 +268,12 @@ private fun StreetMap(
             modifier = Modifier.fillMaxSize().semantics { contentDescription = mapDescription },
         )
         MapModeButton(R.string.map_show_offline, onOffline, Modifier.align(Alignment.TopStart).padding(10.dp))
-        if (style == null) {
+        if (style == null || !rendered) {
             Surface(shape = RoundedCornerShape(16.dp), modifier = Modifier.align(Alignment.Center)) {
                 Text(stringResource(R.string.map_loading), Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
             }
-        } else {
+        }
+        if (style != null) {
             MapAttribution(Modifier.align(Alignment.BottomStart).padding(start = 9.dp, end = 66.dp, bottom = 9.dp))
         }
         MapControls(
@@ -320,7 +328,7 @@ private fun connectMapLifecycle(view: MapView, lifecycle: Lifecycle, application
 }
 
 private fun MapLibreMap.focusPoint(point: GeoPoint) {
-    animateCamera(CameraUpdateFactory.newLatLngZoom(point.asLatLng(), cameraPosition.zoom.coerceAtLeast(StreetZoom)), 250)
+    moveCamera(CameraUpdateFactory.newLatLngZoom(point.asLatLng(), cameraPosition.zoom.coerceAtLeast(StreetZoom)))
 }
 
 private fun GeoPoint.asLatLng() = LatLng(latitude, longitude)
