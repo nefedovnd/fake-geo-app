@@ -2,8 +2,10 @@ package app.fakegeo.location
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ComponentCallbacks
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
@@ -107,6 +109,18 @@ class GeoActivity : ComponentActivity() {
     private var route by mutableStateOf<List<GeoPoint>>(emptyList())
     private var routeBeforeDrag by mutableStateOf<List<GeoPoint>?>(null)
     private var appearance by mutableStateOf(Appearance())
+    private val taskIconConfiguration = object : ComponentCallbacks {
+        private var systemIsDark: Boolean? = null
+
+        override fun onConfigurationChanged(newConfig: Configuration) {
+            val dark = newConfig.isNightMode
+            if (systemIsDark != dark && appearance.mode == ThemeMode.SYSTEM) updateTaskIcon(appearance, dark)
+            systemIsDark = dark
+        }
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun onLowMemory() = Unit
+    }
     private var preferStreetMap by mutableStateOf(true)
     private val installSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val ready = updates.state.value as? AppUpdate.Ready
@@ -141,7 +155,9 @@ class GeoActivity : ComponentActivity() {
         )
         updateRoadRoute()
         appearance = preferences.readAppearance()
+        updateTaskIcon(appearance)
         updateLauncherIcon(appearance)
+        application.registerComponentCallbacks(taskIconConfiguration)
         preferStreetMap = preferences.getBoolean("street_map", true)
         updates.check()
         setContent {
@@ -229,6 +245,7 @@ class GeoActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == OpenFromLauncher) {
+            updateTaskIcon(appearance)
             locateOnResume = true
             updates.check()
         }
@@ -240,6 +257,11 @@ class GeoActivity : ComponentActivity() {
             locateOnResume = true
         }
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        application.unregisterComponentCallbacks(taskIconConfiguration)
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -392,6 +414,7 @@ class GeoActivity : ComponentActivity() {
             putString("theme_mode", choice.mode.name)
             putString("theme_palette", choice.palette.name)
         }
+        updateTaskIcon(choice)
         updateLauncherIcon(choice)
     }
 
